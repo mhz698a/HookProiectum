@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import os
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
-from PyQt6.QtCore import Qt, QUrl
-from PyQt6.QtGui import QAction, QDesktopServices
+from PyQt6.QtCore import QEvent, QThreadPool, QTimer, Qt, QUrl, pyqtSlot
+from PyQt6.QtGui import QAction, QDesktopServices, QIcon
 from PyQt6.QtWidgets import (
+    QApplication,
     QDialog,
     QFileDialog,
     QHeaderView,
@@ -19,23 +22,24 @@ from PyQt6.QtWidgets import (
     QToolBar,
 )
 
-from hookproiectum.config.repository_store import RepositoryStore
-from hookproiectum.services.artifact_service import ArtifactService
-from hookproiectum.services.git_service import GitService
-from hookproiectum.services.github_cli_service import GitHubCLIService
-from hookproiectum.services.issue_service import GitHubIssueService
-from hookproiectum.services.repository_tree_service import RepositoryTreeService
-from hookproiectum.services.pull_request_service import PullRequestService
-from hookproiectum.services.pylance_service import PylanceService
-from hookproiectum.services.vscode_service import VSCodeService
-from hookproiectum.ui.artifact_download_dialog import ArtifactDownloadDialog
-from hookproiectum.ui.artifact_manager_dialog import ArtifactManagerDialog
-from hookproiectum.ui.create_branch_pr_dialog import CreateBranchPullRequestDialog
-from hookproiectum.ui.create_issue_dialog import CreateIssueDialog
-from hookproiectum.ui.pull_request_dialog import PullRequestDialog
-from hookproiectum.ui.pyqt_interface_dialog import PyQtInterfaceDialog
-from hookproiectum.ui.repository_tree_dialog import RepositoryTreeDialog
-from hookproiectum.ui.script_runner_dialog import ScriptRunnerDialog
+from config.repository_store import RepositoryStore
+from services.artifact_service import ArtifactService
+from services.git_service import GitService
+from services.github_cli_service import GitHubCLIService
+from services.issue_service import GitHubIssueService
+from services.repository_tree_service import RepositoryTreeService
+from services.pull_request_service import PullRequestService
+from services.pylance_service import PylanceService
+from core.background_task import BackgroundTask
+from services.vscode_service import VSCodeService
+from ui.artifact_download_dialog import ArtifactDownloadDialog
+from ui.artifact_manager_dialog import ArtifactManagerDialog
+from ui.create_branch_pr_dialog import CreateBranchPullRequestDialog
+from ui.create_issue_dialog import CreateIssueDialog
+from ui.pull_request_dialog import PullRequestDialog
+from ui.pyqt_interface_dialog import PyQtInterfaceDialog
+from ui.repository_tree_dialog import RepositoryTreeDialog
+from ui.script_runner_dialog import ScriptRunnerDialog
 
 
 class HookProiectumWindow(QMainWindow):
@@ -49,8 +53,14 @@ class HookProiectumWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
         self.setWindowTitle(self.WINDOW_TITLE)
+        icon_path = Path(__file__).resolve().parents[1] / "assets" / "icon.png"
+        if icon_path.is_file():
+            self.setWindowIcon(QIcon(str(icon_path)))
         self.resize(*self.WINDOW_SIZE)
         self.setMinimumSize(*self.MINIMUM_SIZE)
+        self.menuBar().hide()
+        self._allow_close = False
+        self._tray_service = None
 
         self.repository_store = RepositoryStore()
         self.git_service = GitService()
@@ -62,34 +72,85 @@ class HookProiectumWindow(QMainWindow):
         self.vscode_service = VSCodeService()
         self.pylance_service = PylanceService(self.vscode_service)
         self.repositories: list[dict[str, Any]] = []
+        self._repository_branch_cache: dict[str, dict[str, Any]] = {}
+        self._repository_refresh_worker: BackgroundTask | None = None
+        self._refresh_active_paths: set[str] | None = None
+        self._queued_refresh_paths: set[str] = set()
+        self._queued_refresh_all = False
+        self._queued_refresh_show_summary = False
+        self._refresh_show_summary = False
         self._action_implemented: dict[str, bool] = {}
         self._action_requires_pr: dict[str, bool] = {}
 
         self._load_repositories()
-        self._build_menu()
         self._build_table()
         self._build_top_toolbar()
         self._build_bottom_toolbar()
         self.refresh_table()
+        QTimer.singleShot(0, self._start_initial_repository_refresh)
+
+    def changeEvent(self, event) -> None:
+        """Revalida el PR de la rama activa al volver a la ventana desde otra app."""
+        super().changeEvent(event)
+        if (
+            event.type() == QEvent.Type.ActivationChange
+            and self.isActiveWindow()
+            and hasattr(self, "repository_table")
+            and self._repository_refresh_worker is None
+        ):
+            self._sync_selected_repository_pull_request()
+
+    def closeEvent(self, event) -> None:
+        """Permite cerrar el servicio, ocultar la ventana o cancelar el cierre."""
+        tray_service = self._tray_service
+        if tray_service is None or not tray_service.available or self._allow_close:
+            event.accept()
+            return
+
+        dialog = QMessageBox(self)
+        dialog.setWindowTitle("Cerrar HookProiectum")
+        dialog.setText("¿Qué deseas hacer con HookProiectum?")
+        close_button = dialog.addButton(
+            "Cerrar servicio",
+            QMessageBox.ButtonRole.DestructiveRole,
+        )
+        tray_button = dialog.addButton(
+            "Minimizar en el tray",
+            QMessageBox.ButtonRole.ActionRole,
+        )
+        cancel_button = dialog.addButton(
+            "Cancelar",
+            QMessageBox.ButtonRole.RejectRole,
+        )
+        dialog.setDefaultButton(cancel_button)
+        dialog.exec()
+
+        clicked_button = dialog.clickedButton()
+        if clicked_button is tray_button:
+            event.ignore()
+            self.hide()
+            return
+
+        if clicked_button is close_button:
+            tray_service.icon.hide()
+            self._allow_close = True
+            event.accept()
+            application = QApplication.instance()
+            if application is not None:
+                application.quit()
+            return
+
+        event.ignore()
 
     # ------------------------------------------------------------------
     # Construcción de interfaz
     # ------------------------------------------------------------------
 
-    def _build_menu(self) -> None:
-        tools_menu = self.menuBar().addMenu("Herramientas")
-        self.script_runner_action = QAction("Ejecutar script...", self)
-        self.script_runner_action.setToolTip(
-            "Abrir el ejecutor independiente de scripts Python y Batch."
-        )
-        self.script_runner_action.triggered.connect(self.open_script_runner)
-        tools_menu.addAction(self.script_runner_action)
-
     def _build_table(self) -> None:
-        self.repository_table = QTableWidget(0, 4, self)
+        self.repository_table = QTableWidget(0, 5, self)
         self.repository_table.setObjectName("repositoryTable")
         self.repository_table.setHorizontalHeaderLabels(
-            ["Nombre", "Ruta", "Rama", "Pull Request"]
+            ["Nombre", "Ruta", "Rama", "Pull Request", "Ejecutable asignado"]
         )
 
         header = self.repository_table.horizontalHeader()
@@ -107,10 +168,14 @@ class HookProiectumWindow(QMainWindow):
             QTableWidget.EditTrigger.NoEditTriggers
         )
         self.repository_table.setAlternatingRowColors(True)
+        self.repository_table.setStyleSheet(
+            "QTableWidget::item:selected { "
+            "background-color: #B3E5FC; color: #102A43; }"
+        )
         self.repository_table.setShowGrid(True)
         self.repository_table.setSortingEnabled(False)
         self.repository_table.itemSelectionChanged.connect(
-            self._update_selection_actions
+            self._on_repository_selection_changed
         )
         self.setCentralWidget(self.repository_table)
 
@@ -134,6 +199,22 @@ class HookProiectumWindow(QMainWindow):
         self.remove_repository_action.triggered.connect(self.remove_repository)
         toolbar.addAction(self.remove_repository_action)
 
+        self.refresh_repositories_action = QAction("Actualizar lista", self)
+        self.refresh_repositories_action.setToolTip(
+            "Volver a consultar el estado local y detectar o actualizar los Pull Requests asociados en GitHub."
+        )
+        self.refresh_repositories_action.triggered.connect(self.refresh_repositories)
+        toolbar.addAction(self.refresh_repositories_action)
+
+        self.restart_service_action = QAction("Reiniciar Servicio", self)
+        self.restart_service_action.setToolTip(
+            "Iniciar una nueva instancia de HookProiectum y cerrar la actual."
+        )
+        self.restart_service_action.triggered.connect(
+            self.restart_service_with_confirmation
+        )
+        toolbar.addAction(self.restart_service_action)
+
         toolbar.addSeparator()
 
         self.github_status_action = QAction("GitHub CLI Status", self)
@@ -152,6 +233,30 @@ class HookProiectumWindow(QMainWindow):
         self.pylance_action.triggered.connect(self.toggle_pylance)
         toolbar.addAction(self.pylance_action)
 
+    def restart_service_with_confirmation(self) -> None:
+        """Pide confirmación antes de reiniciar el proceso residente."""
+        answer = QMessageBox.question(
+            self,
+            "Reiniciar Servicio",
+            "¿Deseas reiniciar HookProiectum?\n\n"
+            "Se iniciará una nueva instancia y la actual se cerrará.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+
+        tray_service = self._tray_service
+        if tray_service is None:
+            QMessageBox.critical(
+                self,
+                "Reiniciar Servicio",
+                "El servicio de bandeja todavía no está inicializado.",
+            )
+            return
+
+        tray_service.restart_service()
+
     def _build_bottom_toolbar(self) -> None:
         toolbar = QToolBar("Operaciones del repositorio")
         toolbar.setObjectName("repositoryActionsToolbar")
@@ -162,8 +267,29 @@ class HookProiectumWindow(QMainWindow):
 
         action_definitions = [
             (
+                "commit_push",
+                "Commit y Push",
+                "Preparar los cambios, crear el commit y enviarlo a origin en una consola CMD visible.",
+                False,
+                self.commit_and_push,
+            ),
+            (
+                "assign_execution",
+                "Asignar Ejecución",
+                "Seleccionar un archivo .py, .pyw o .bat para asociarlo al repositorio.",
+                False,
+                self.assign_execution_script,
+            ),
+            (
+                "run_assigned_execution",
+                "Ejecutar asignado",
+                "Ejecutar el archivo asignado en una consola independiente, sin bloquear HookProiectum.",
+                False,
+                self.run_assigned_execution_script,
+            ),
+            (
                 "get_refresh_pr",
-                "Obtener/Actualizar Pull Request",
+                "Obtener Pull Request",
                 "Seleccionar un PR abierto y obtener su rama local.",
                 False,
                 self.get_refresh_pull_request,
@@ -223,6 +349,13 @@ class HookProiectumWindow(QMainWindow):
                 "Seleccionar un archivo Python y visualizar las capturas de sus clases QWidget/QDialog.",
                 False,
                 self.show_pyqt_interfaces,
+            ),
+            (
+                "run_script",
+                "Ejecutar script",
+                "Abrir el ejecutor independiente de scripts Python y Batch.",
+                False,
+                self.open_script_runner,
             ),
         ]
 
@@ -291,17 +424,260 @@ class HookProiectumWindow(QMainWindow):
                 )
                 return
 
-        self.repositories.append(
-            {
-                "nombre": Path(normalized_path).name,
-                "ruta": normalized_path,
-            }
-        )
+        new_repository = {
+            "nombre": Path(normalized_path).name,
+            "ruta": normalized_path,
+        }
+        self.repositories.append(new_repository)
         if not self._save_repositories():
             self.repositories.pop()
             return
 
         self.refresh_table(select_path=normalized_path)
+        self.refresh_repositories(
+            show_summary=False,
+            repository_paths={normalized_key},
+        )
+
+    @staticmethod
+    def _scan_repository_snapshots(
+        repository_snapshots: list[dict[str, Any]],
+    ) -> list[dict[str, Any]]:
+        """Consulta Git y GitHub fuera del hilo de la interfaz."""
+        git_service = GitService()
+        pull_request_service = PullRequestService()
+        results: list[dict[str, Any]] = []
+
+        for repository in repository_snapshots:
+            path = os.path.normpath(str(repository.get("ruta", "")))
+            path_key = os.path.normcase(path)
+            exists = bool(path) and os.path.isdir(path)
+            is_git = False
+            branch = ""
+            pull_request_data = None
+            error_text = ""
+
+            if exists:
+                is_git = git_service.is_repository(path)
+                if is_git:
+                    branch = git_service.current_branch(path) or ""
+                    previous = repository.get("pull_request")
+                    pull_request = None
+                    detection_error = None
+
+                    if branch and not branch.startswith("(detached:"):
+                        try:
+                            pull_request = pull_request_service.find_for_branch(path, branch)
+                        except (OSError, RuntimeError, ValueError, FileNotFoundError) as error:
+                            detection_error = error
+
+                    if (
+                        pull_request is None
+                        and isinstance(previous, dict)
+                        and previous.get("number")
+                    ):
+                        try:
+                            pull_request = pull_request_service.get(
+                                path, int(previous["number"])
+                            )
+                        except (OSError, RuntimeError, ValueError, FileNotFoundError) as error:
+                            detection_error = detection_error or error
+
+                    if pull_request is not None:
+                        pull_request_data = pull_request.to_dict()
+                    elif detection_error is not None:
+                        error_text = str(detection_error)
+
+            results.append(
+                {
+                    "path": path,
+                    "path_key": path_key,
+                    "exists": exists,
+                    "is_git": is_git,
+                    "branch": branch,
+                    "pull_request": pull_request_data,
+                    "error": error_text,
+                    "name": str(repository.get("nombre") or Path(path).name),
+                }
+            )
+
+        return results
+
+    def _start_initial_repository_refresh(self) -> None:
+        """Detecta repositorios y PR al iniciar, sin bloquear ni mostrar diálogos."""
+        self.refresh_repositories(show_summary=False)
+
+    def refresh_repositories(
+        self,
+        checked: bool = False,
+        *,
+        show_summary: bool = True,
+        repository_paths: set[str] | None = None,
+    ) -> None:
+        """Actualiza ramas y PR en un worker; la interfaz permanece receptiva."""
+        requested_paths = (
+            {os.path.normcase(os.path.normpath(path)) for path in repository_paths}
+            if repository_paths is not None
+            else None
+        )
+
+        if self._repository_refresh_worker is not None:
+            active_paths = self._refresh_active_paths
+            if active_paths is None:
+                return
+            if requested_paths is None:
+                self._queued_refresh_all = True
+                self._queued_refresh_paths.clear()
+                self._queued_refresh_show_summary = (
+                    self._queued_refresh_show_summary or show_summary
+                )
+            else:
+                missing_paths = requested_paths - active_paths
+                if missing_paths and not self._queued_refresh_all:
+                    self._queued_refresh_paths.update(missing_paths)
+                    self._queued_refresh_show_summary = (
+                        self._queued_refresh_show_summary or show_summary
+                    )
+            return
+
+        snapshots = [
+            dict(repository)
+            for repository in self.repositories
+            if requested_paths is None
+            or os.path.normcase(os.path.normpath(str(repository.get("ruta", ""))))
+            in requested_paths
+        ]
+        self._refresh_active_paths = requested_paths
+        self._refresh_show_summary = show_summary
+        self.refresh_repositories_action.setEnabled(False)
+        self.refresh_repositories_action.setText("Actualizando lista...")
+
+        worker = BackgroundTask(
+            lambda snapshots=snapshots: HookProiectumWindow._scan_repository_snapshots(
+                snapshots
+            )
+        )
+        worker.signals.finished.connect(self._on_repository_refresh_finished)
+        worker.signals.failed.connect(self._on_repository_refresh_failed)
+        self._repository_refresh_worker = worker
+        self._update_selection_actions()
+        QThreadPool.globalInstance().start(worker)
+
+    def _finish_repository_refresh(self) -> None:
+        self._repository_refresh_worker = None
+        self._refresh_active_paths = None
+        self.refresh_repositories_action.setText("Actualizar lista")
+        self.refresh_repositories_action.setEnabled(True)
+        self._update_selection_actions()
+
+        if self._queued_refresh_all or self._queued_refresh_paths:
+            run_all = self._queued_refresh_all
+            next_paths = None if run_all else set(self._queued_refresh_paths)
+            show_summary = self._queued_refresh_show_summary
+            self._queued_refresh_all = False
+            self._queued_refresh_paths.clear()
+            self._queued_refresh_show_summary = False
+            QTimer.singleShot(
+                0,
+                lambda paths=next_paths, summary=show_summary: self.refresh_repositories(
+                    show_summary=summary,
+                    repository_paths=paths,
+                ),
+            )
+
+    @pyqtSlot(object)
+    def _on_repository_refresh_finished(
+        self,
+        results: list[dict[str, Any]],
+    ) -> None:
+        checked = 0
+        detected = 0
+        updated = 0
+        errors: list[str] = []
+        selected = self._selected_repository()
+        selected_path = (
+            os.path.normpath(str(selected.get("ruta", "")))
+            if selected is not None
+            else None
+        )
+        modified = False
+
+        for result in results:
+            path_key = result["path_key"]
+            self._repository_branch_cache[path_key] = result
+            if result["is_git"]:
+                checked += 1
+
+            repository = next(
+                (
+                    item
+                    for item in self.repositories
+                    if os.path.normcase(os.path.normpath(str(item.get("ruta", ""))))
+                    == path_key
+                ),
+                None,
+            )
+            if repository is None:
+                continue
+
+            previous = repository.get("pull_request")
+            pull_request_data = result.get("pull_request")
+            if isinstance(pull_request_data, dict):
+                if (
+                    not isinstance(previous, dict)
+                    or previous.get("number") != pull_request_data.get("number")
+                ):
+                    detected += 1
+                if previous != pull_request_data:
+                    repository["pull_request"] = pull_request_data
+                    updated += 1
+                    modified = True
+
+            if result.get("error"):
+                errors.append(f"{result['name']}: {result['error']}")
+
+        if modified:
+            self._save_repositories()
+
+        self.refresh_table(select_path=selected_path)
+        show_summary = self._refresh_show_summary
+        self._finish_repository_refresh()
+
+        if not show_summary:
+            return
+
+        lines = [
+            f"Repositorios revisados: {checked}",
+            f"Pull Requests detectados: {detected}",
+            f"Asociaciones actualizadas: {updated}",
+        ]
+        if errors:
+            lines.extend(["", "No se pudieron consultar algunos repositorios:"])
+            lines.extend(errors[:5])
+            if len(errors) > 5:
+                lines.append(f"... y {len(errors) - 5} más.")
+            QMessageBox.warning(
+                self,
+                "Actualización de repositorios",
+                "\n".join(lines),
+            )
+        else:
+            QMessageBox.information(
+                self,
+                "Actualización de repositorios",
+                "\n".join(lines),
+            )
+
+    @pyqtSlot(str)
+    def _on_repository_refresh_failed(self, error_text: str) -> None:
+        show_summary = self._refresh_show_summary
+        self._finish_repository_refresh()
+        if show_summary:
+            QMessageBox.warning(
+                self,
+                "Actualización de repositorios",
+                f"No se pudo completar la actualización en segundo plano.\n\n{error_text}",
+            )
 
     def remove_repository(self) -> None:
         row = self._selected_row()
@@ -338,12 +714,17 @@ class HookProiectumWindow(QMainWindow):
             path = os.path.normpath(str(repository.get("ruta", "")))
             path_exists = bool(path) and os.path.isdir(path)
 
+            scan_data = self._repository_branch_cache.get(
+                os.path.normcase(os.path.normpath(path))
+            )
             if not path_exists:
                 branch = "Ruta no disponible"
-            elif not self.git_service.is_repository(path):
+            elif scan_data is None:
+                branch = "Consultando..."
+            elif not scan_data.get("is_git"):
                 branch = "No es Git"
             else:
-                branch = self.git_service.current_branch(path) or "No disponible"
+                branch = str(scan_data.get("branch") or "No disponible")
 
             pr_data = repository.get("pull_request")
             if isinstance(pr_data, dict) and pr_data.get("number"):
@@ -359,7 +740,8 @@ class HookProiectumWindow(QMainWindow):
             else:
                 pull_request = "—"
 
-            values = (name, path, branch, pull_request)
+            assigned_script = str(repository.get("execution_script") or "").strip()
+            values = (name, path, branch, pull_request, assigned_script or "—")
             table.insertRow(row)
             for column, value in enumerate(values):
                 item = QTableWidgetItem(value)
@@ -379,6 +761,8 @@ class HookProiectumWindow(QMainWindow):
                             if part
                         )
                     )
+                elif column == 4 and assigned_script:
+                    item.setToolTip(assigned_script)
                 item.setData(Qt.ItemDataRole.UserRole, path)
                 table.setItem(row, column, item)
 
@@ -422,11 +806,37 @@ class HookProiectumWindow(QMainWindow):
         except (KeyError, TypeError, ValueError):
             return None
 
+    def _on_repository_selection_changed(self) -> None:
+        self._update_selection_actions()
+        self._sync_selected_repository_pull_request()
+
+    def _sync_selected_repository_pull_request(self) -> None:
+        """Solicita en segundo plano la detección del PR del repositorio seleccionado."""
+        repository = self._selected_repository()
+        if repository is None:
+            return
+        repository_path = os.path.normcase(
+            os.path.normpath(str(repository.get("ruta", "")))
+        )
+        if not repository_path:
+            return
+        self.refresh_repositories(
+            show_summary=False,
+            repository_paths={repository_path},
+        )
+
     def _update_selection_actions(self) -> None:
-        repository_selected = self._selected_repository() is not None
+        selected_repository = self._selected_repository()
+        repository_selected = selected_repository is not None
         pull_request_selected = self._selected_pull_request() is not None
 
         self.remove_repository_action.setEnabled(repository_selected)
+        assigned_action = self.repository_actions.get("run_assigned_execution")
+        if assigned_action is not None:
+            assigned_action.setEnabled(
+                repository_selected
+                and bool(str(selected_repository.get("execution_script") or "").strip())
+            )
 
         for key, action in self.repository_actions.items():
             enabled = repository_selected and self._action_implemented[key]
@@ -434,7 +844,21 @@ class HookProiectumWindow(QMainWindow):
                 enabled = enabled and pull_request_selected
             action.setEnabled(enabled)
 
-        self.script_runner_action.setEnabled(repository_selected)
+        pull_request_action = self.repository_actions.get("get_refresh_pr")
+        if pull_request_action is not None:
+            if self._repository_refresh_worker is not None:
+                pull_request_action.setEnabled(False)
+            elif pull_request_selected:
+                pull_request_action.setText("Refrescar Pull Request")
+                pull_request_action.setToolTip(
+                    "Actualizar directamente el Pull Request asociado usando Windows Terminal."
+                )
+            else:
+                pull_request_action.setText("Obtener Pull Request")
+                pull_request_action.setToolTip(
+                    "Seleccionar un Pull Request abierto y asociarlo al repositorio."
+                )
+
 
     def _selected_repository_path(self) -> str | None:
         repository = self._selected_repository()
@@ -479,6 +903,101 @@ class HookProiectumWindow(QMainWindow):
     # ------------------------------------------------------------------
     # Issues y herramientas de repositorio
     # ------------------------------------------------------------------
+
+    def commit_and_push(self) -> None:
+        """Abre CMD para confirmar y publicar los cambios del repositorio seleccionado."""
+        repository_path = self._selected_repository_path()
+        if repository_path is None:
+            return
+
+        try:
+            self.git_service.open_commit_push_terminal(repository_path)
+        except (OSError, RuntimeError, ValueError, FileNotFoundError) as error:
+            self._show_operation_error("Commit y Push", error)
+
+    def assign_execution_script(self) -> None:
+        """Asocia al repositorio un archivo Python, Python windowed o Batch."""
+        repository = self._selected_repository()
+        if repository is None:
+            return
+
+        selected_file, _filter = QFileDialog.getOpenFileName(
+            self,
+            "Asignar archivo de ejecución",
+            str(Path(str(repository.get("ruta", ""))).expanduser()),
+            "Archivos ejecutables (*.py *.pyw *.bat)",
+        )
+        if not selected_file:
+            return
+
+        script_path = Path(selected_file).expanduser().resolve()
+        if not script_path.is_file() or script_path.suffix.lower() not in {
+            ".py", ".pyw", ".bat"
+        }:
+            QMessageBox.warning(
+                self,
+                "Archivo no válido",
+                "Selecciona un archivo existente con extensión .py, .pyw o .bat.",
+            )
+            return
+
+        previous_value = repository.get("execution_script")
+        repository["execution_script"] = str(script_path)
+        if not self._save_repositories():
+            if previous_value is None:
+                repository.pop("execution_script", None)
+            else:
+                repository["execution_script"] = previous_value
+            return
+
+        self.refresh_table(select_path=str(repository.get("ruta", "")))
+
+    def run_assigned_execution_script(self) -> None:
+        """Ejecuta el archivo asignado en una consola independiente."""
+        repository = self._selected_repository()
+        if repository is None:
+            return
+
+        repository_path = Path(str(repository.get("ruta", ""))).expanduser()
+        script_path = Path(str(repository.get("execution_script") or "")).expanduser()
+        if not repository_path.is_dir():
+            QMessageBox.warning(
+                self, "Repositorio no disponible",
+                f"La carpeta del repositorio no existe:\n{repository_path}",
+            )
+            return
+        if not script_path.is_file() or script_path.suffix.lower() not in {
+            ".py", ".pyw", ".bat"
+        }:
+            QMessageBox.warning(
+                self, "Ejecución no disponible",
+                "El archivo asignado no existe o ya no tiene una extensión compatible. "
+                "Vuelve a usar Asignar Ejecución.",
+            )
+            return
+
+        command_shell = os.environ.get("COMSPEC", "cmd.exe")
+        suffix = script_path.suffix.lower()
+        if suffix in {".py", ".pyw"}:
+            python_executable = Path(sys.executable)
+            if python_executable.name.lower() == "pythonw.exe":
+                python_executable = python_executable.with_name("python.exe")
+            command = [
+                command_shell, "/k", str(python_executable), str(script_path)
+            ]
+        else:
+            command = [command_shell, "/k", "call", str(script_path)]
+
+        try:
+            subprocess.Popen(
+                command,
+                cwd=str(repository_path.resolve()),
+                creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0),
+            )
+        except OSError as error:
+            QMessageBox.critical(
+                self, "No se pudo ejecutar el archivo", str(error)
+            )
 
     def create_issue(self) -> None:
         """Redacta y crea un Issue en el repositorio seleccionado."""
@@ -608,10 +1127,21 @@ class HookProiectumWindow(QMainWindow):
     # ------------------------------------------------------------------
 
     def get_refresh_pull_request(self) -> None:
-        """Lista PR abiertos, obtiene el seleccionado y lo asocia al repositorio."""
-        repository = self._selected_repository()
+        """Obtiene un PR nuevo o refresca directamente el PR ya asociado."""
         repository_path = self._selected_repository_path()
-        if repository is None or repository_path is None:
+        if repository_path is None:
+            return
+
+        repository = self._selected_repository()
+        if repository is None:
+            return
+        if self._repository_refresh_worker is not None:
+            QMessageBox.information(
+                self,
+                "Detección en curso",
+                "La detección de Pull Requests sigue ejecutándose en segundo plano. "
+                "Espera a que termine antes de obtener o refrescar un PR.",
+            )
             return
 
         try:
@@ -625,61 +1155,58 @@ class HookProiectumWindow(QMainWindow):
                 )
                 return
 
-            pull_requests = self.pull_request_service.list_open(repository_path)
-            if not pull_requests:
-                QMessageBox.information(
-                    self,
-                    "Pull Requests",
-                    "No hay Pull Requests abiertos en este repositorio.",
+            selected = None
+            associated_number = self._selected_pull_request()
+            if associated_number is not None:
+                # Cuando ya existe una asociación, se refresca ese PR directamente.
+                selected = self.pull_request_service.get(
+                    repository_path,
+                    associated_number,
                 )
-                return
+                if selected.state != "OPEN":
+                    repository.pop("pull_request", None)
+                    self._save_repositories()
+                    self.refresh_table(select_path=repository_path)
+                    selected = None
 
-            dialog = PullRequestDialog(pull_requests, self)
-            if dialog.exec() != QDialog.DialogCode.Accepted:
-                return
-            selected = dialog.selected_pull_request
             if selected is None:
-                return
+                pull_requests = self.pull_request_service.list_open(repository_path)
+                if not pull_requests:
+                    QMessageBox.information(
+                        self,
+                        "Pull Requests",
+                        "No hay Pull Requests abiertos en este repositorio.",
+                    )
+                    return
 
-            current = self.pull_request_service.checkout(
+                dialog = PullRequestDialog(pull_requests, self)
+                if dialog.exec() != QDialog.DialogCode.Accepted:
+                    return
+                selected = dialog.selected_pull_request
+                if selected is None:
+                    return
+
+            terminal_name = self.pull_request_service.open_update_terminal(
                 repository_path,
                 selected.number,
             )
-            update_results = self.git_service.update_from_pull_request(
-                repository_path,
-                selected.number,
-            )
-            update_failure = next(
-                (result for result in update_results if not result.ok),
-                None,
-            )
-            repository["pull_request"] = current.to_dict()
+            repository["pull_request"] = selected.to_dict()
             if not self._save_repositories():
                 QMessageBox.warning(
                     self,
-                    "Pull Request obtenido",
-                    f"El PR #{current.number} se obtuvo correctamente, "
-                    "pero no se pudo guardar su asociación en la configuración.",
+                    "Actualización de Pull Request",
+                    f"Se abrió la terminal para el PR #{selected.number}, "
+                    "pero no se pudo guardar su asociación local.",
                 )
             self.refresh_table(select_path=repository_path)
 
-            if update_failure is not None:
-                detail = update_failure.stderr.strip() or update_failure.stdout.strip()
-                QMessageBox.warning(
-                    self,
-                    "Pull Request obtenido parcialmente",
-                    f"Se obtuvo la rama del PR #{current.number}, pero no se pudo "
-                    "actualizar por fast-forward. No se forzaron ni descartaron "
-                    f"commits locales.\\n\\n{detail}",
-                )
-                return
-
             QMessageBox.information(
                 self,
-                "Pull Request obtenido",
-                f"Pull Request #{current.number} obtenido y actualizado.\\n\\n"
-                f"Rama local: {current.head_branch}\\n"
-                f"Título: {current.title}",
+                "Actualización iniciada",
+                f"Se abrió {terminal_name} para refrescar el Pull Request "
+                f"#{selected.number}.\n\n"
+                "El proceso de Git y GitHub CLI se ejecuta en esa terminal; "
+                "su salida y cualquier error permanecerán visibles.",
             )
         except (OSError, RuntimeError, ValueError, FileNotFoundError) as error:
             self._show_operation_error("Obtener Pull Request", error)
@@ -855,13 +1382,15 @@ class HookProiectumWindow(QMainWindow):
             self._show_operation_error("Fusionar Pull Request", error)
             return
 
-        results = self.git_service.return_to_base_branch(
-            repository_path,
-            default_branch,
-        )
-        failed_result = next((result for result in results if not result.ok), None)
-
         confirmed_merged = merged_pr.state == "MERGED" or bool(merged_pr.merged_at)
+        try:
+            self.git_service.open_return_to_base_terminal(
+                repository_path,
+                default_branch,
+            )
+            return_terminal_error = None
+        except (OSError, RuntimeError, ValueError, FileNotFoundError) as error:
+            return_terminal_error = str(error)
         stored_state = (
             "MERGED"
             if confirmed_merged
@@ -876,15 +1405,13 @@ class HookProiectumWindow(QMainWindow):
         self._save_repositories()
         self.refresh_table(select_path=repository_path)
 
-        if failed_result is not None:
-            detail = failed_result.stderr.strip() or failed_result.stdout.strip()
-            status_text = "fusionado" if confirmed_merged else "aceptado por GitHub"
+        if return_terminal_error:
             QMessageBox.warning(
                 self,
                 "Pull Request procesado",
-                f"El PR #{number} fue {status_text}, pero no se pudo "
-                f"completar el regreso a '{default_branch}'.\n\n"
-                f"{detail}\n\nLa asociación del PR quedó conservada.",
+                f"El PR #{number} fue procesado, pero no se pudo abrir CMD "
+                f"para regresar a '{default_branch}'.\n\n"
+                f"{return_terminal_error}\n\nLa asociación del PR quedó conservada.",
             )
             return
 
@@ -896,7 +1423,8 @@ class HookProiectumWindow(QMainWindow):
                 "aparece abierto. Puede estar esperando una merge queue o "
                 "la finalización de requisitos del repositorio. No se marcará "
                 "como fusionado hasta que GitHub confirme ese estado.\n\n"
-                f"Rama principal local actualizada: {default_branch}",
+                f"Se abrió CMD para actualizar la rama '{default_branch}' y mostrar "
+                "el resultado de cada comando.",
             )
             return
 
@@ -904,7 +1432,8 @@ class HookProiectumWindow(QMainWindow):
             self,
             "Pull Request fusionado",
             f"Pull Request #{number} fusionado correctamente.\n\n"
-            f"Rama principal local actualizada: {default_branch}",
+            f"Se abrió CMD para regresar a '{default_branch}' y mostrar el "
+            "resultado de fetch, checkout y pull.",
         )
 
     # ------------------------------------------------------------------

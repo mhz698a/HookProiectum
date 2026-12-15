@@ -5,7 +5,7 @@ from __future__ import annotations
 import shutil
 from pathlib import Path
 
-from hookproiectum.core.command_runner import run_command
+from core.command_runner import run_command
 
 
 class GitHubIssueService:

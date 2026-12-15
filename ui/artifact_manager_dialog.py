@@ -24,7 +24,7 @@ from PyQt6.QtWidgets import (
     QVBoxLayout,
 )
 
-from hookproiectum.services.artifact_service import ArtifactService, ReleaseInfo
+from services.artifact_service import ArtifactService, ReleaseInfo
 
 
 class ArtifactManagerDialog(QDialog):

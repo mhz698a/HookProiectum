@@ -1,16 +1,15 @@
 # HookProiectum
 
-HookProiectum es una aplicacion de escritorio para Windows que permite registrar
-repositorios locales y ejecutar scripts auxiliares desde una ventana grafica.
+HookProiectum es una aplicación residente para Windows que administra repositorios locales y permanece disponible desde el área de notificación. Su ventana principal permanece oculta al iniciar; se abre maximizada desde el menú o el doble clic del icono de bandeja.
 
 ## Caracteristicas
 
 - Gestion de una lista de repositorios locales.
-- Seleccion de scripts Python (`.py`) o archivos batch (`.bat`) desde la carpeta
-  `scripts/`.
-- Ejecucion de cada script con el repositorio seleccionado como directorio de
-  trabajo.
-- Apertura de los scripts en una consola CMD independiente.
+- Ejecutor general de scripts Python (`.py`), Python Windowed (`.pyw`) y
+  Batch (`.bat`) desde la carpeta `scripts/`.
+- Asignación persistente de un ejecutable independiente por repositorio.
+- Ejecución del archivo asignado en una consola CMD independiente, sin bloquear
+  la interfaz.
 - Configuracion persistente en
   `%APPDATA%\HookProiectum\repos_config.json`.
 - Utilidades para Git y GitHub:
@@ -49,25 +48,27 @@ Este programa esta desarrollado con Python, PyQt6 y GitHub CLI (`gh`).
 
 ## Uso
 
-1. Ejecuta la aplicacion:
+1. Ejecuta el servicio residente:
 
    ```bat
    python app.py
    ```
 
-2. Pulsa **Agregar Repositorio** y selecciona una carpeta local.
-3. Selecciona el repositorio en la tabla central.
-4. Para ejecutar un script auxiliar, abre **Herramientas → Ejecutar script...**.
+2. HookProiectum inicia oculto y presenta su icono en la bandeja del sistema. No muestra ni minimiza la ventana durante el inicio.
+3. Usa **Abrir ventana** en el menú de bandeja para mostrar la interfaz.
+4. Pulsa **Agregar Repositorio** y selecciona una carpeta local; después selecciona el repositorio en la tabla.
+5. Ejecuta scripts auxiliares desde **Ejecutar script** en la toolbar inferior.
+
+El doble clic en el icono de bandeja también abre la ventana. El botón de cierre de la ventana la oculta y mantiene HookProiectum residente. El comando **Cerrar** del menú de bandeja termina la aplicación; **Reiniciar** inicia una nueva instancia y cierra la actual.
 
 Los archivos `.py` se ejecutan con el interprete de Python que ejecuta la
 aplicacion. Los archivos `.bat` se ejecutan mediante `cmd.exe`.
 
 ## Arquitectura interna
 
-La lógica compartida de la aplicación se organiza dentro del paquete `hookproiectum/`:
+La estructura de código está organizada directamente en la raíz del repositorio:
 
 ```text
-hookproiectum/
 ├── core/
 │   ├── command_runner.py       # Ejecución común de procesos externos
 │   └── repository_context.py   # Contexto normalizado del repositorio
@@ -91,29 +92,32 @@ hookproiectum/
     ├── artifact_manager_dialog.py      # Archivos locales y publicación de Releases
     ├── create_issue_dialog.py          # Formulario para Issues
     ├── repository_tree_dialog.py       # Árbol, conteos y copia al portapapeles
-    └── pyqt_interface_dialog.py        # Capturas de QWidget/QDialog
+    ├── pyqt_interface_dialog.py        # Capturas de QWidget/QDialog
+    └── tray_service.py                  # Bandeja, menú y ciclo de vida residente
 ```
 
-La ventana principal conserva `app.py` como punto de entrada. Los scripts de
-`scripts/` siguen disponibles durante la migración y se integrarán
-progresivamente con estos servicios.
+app.py es el punto de entrada. Las carpetas config/, core/, services/ y ui/ son paquetes de primer nivel; ya no existe el contenedor hookproiectum/. Los scripts de scripts/ siguen disponibles para ejecución independiente.
 
 El almacenamiento mantiene el formato anterior de
 `%APPDATA%\HookProiectum\repos_config.json`, con los campos `nombre` y
-`ruta`. Las escrituras del archivo de configuración se realizan mediante un
-archivo temporal y sustitución atómica para reducir el riesgo de perder datos.
+`ruta`. Los repositorios también pueden guardar la propiedad opcional
+`execution_script`, con la ruta absoluta del ejecutable asignado. Las escrituras
+del archivo de configuración se realizan mediante un archivo temporal y
+sustitución atómica para reducir el riesgo de perder datos.
 
 ## Interfaz principal
 
 La ventana principal se organiza en tres áreas:
 
-- **Toolbar superior:** agregar repositorios, eliminar el registro seleccionado, consultar el estado de GitHub CLI y activar/desactivar Pylance.
-- **Tabla central:** Nombre, Ruta, Rama y Pull Request. Las cuatro columnas distribuyen el ancho disponible por igual.
-- **Toolbar inferior:** acciones contextuales para Pull Requests, artefactos, Issues, explorador de archivos, vista de árbol e interfaces PyQt.
+- **Toolbar superior:** agregar y eliminar repositorios, actualizar ramas y asociaciones de PR, **Reiniciar Servicio** (con confirmación), consultar el estado de GitHub CLI y activar/desactivar Pylance.
+- **Tabla central:** Nombre, Ruta, Rama, Pull Request y Ejecutable asignado. Las columnas distribuyen el ancho disponible; la selección utiliza un acento azul claro.
+- **Toolbar inferior:** comienza con **Commit y Push**, seguido de **Asignar Ejecución** y **Ejecutar asignado**, y después las acciones de Pull Requests, artefactos, Issues, explorador de archivos, vista de árbol, interfaces PyQt y **Ejecutar script**.
 
 Todas las acciones de la toolbar inferior están conectadas: Pull Requests, artefactos y Releases, Issues, explorador, vista de árbol e interfaces PyQt. La fusión de PR depende de que el repositorio seleccionado tenga un Pull Request abierto asociado.
 
-El ejecutor general de scripts se conserva como diálogo independiente en **Herramientas → Ejecutar script...**, utilizando la carpeta scripts/ y el repositorio seleccionado como directorio de trabajo.
+**Commit y Push** abre una consola CMD independiente en la carpeta del repositorio seleccionado. Invoca `cmd.exe /d /k call` con la ruta del archivo BAT como argumento independiente, evitando comillas anidadas. Antes de solicitar el mensaje comprueba los cambios con `git status --porcelain` y `findstr`, incluidos archivos eliminados, nuevos, modificados y renombrados; después prepara los cambios, ejecuta el commit y el push a `origin`. La consola permanece abierta. Si falla el commit, no intenta el push, y solo muestra éxito cuando ambas operaciones terminan correctamente.
+
+El ejecutor general de scripts se abre desde **Ejecutar script** en la toolbar inferior, utilizando la carpeta scripts/ y el repositorio seleccionado como directorio de trabajo. La barra de menús de la ventana principal fue eliminada.
 
 ## Herramientas superiores
 
@@ -128,9 +132,12 @@ El ejecutor general de scripts se conserva como diálogo independiente en **Herr
 
 La gestión de Pull Requests se realiza desde la selección de la tabla:
 
-- **Obtener/Actualizar Pull Request:** lista los PR abiertos del repositorio, permite seleccionar uno y obtiene su rama mediante `gh pr checkout`. Después descarga la referencia `refs/pull/{número}/head` y aplica únicamente un fast-forward. La operación se bloquea cuando existen cambios locales sin confirmar y no utiliza `--force`.
+- **Obtener Pull Request:** cuando el repositorio no tiene un PR abierto asociado, lista los PR abiertos y permite seleccionar uno para obtenerlo.
+- **Refrescar Pull Request:** cuando hay un PR abierto asociado, actualiza directamente ese PR, sin volver a mostrar el selector. La operación ejecuta `gh pr checkout`, `git fetch` y `git merge --ff-only` en Windows Terminal (CMD si Windows Terminal no está disponible); la terminal permanece abierta para mostrar el log y los errores. Se bloquea cuando existen cambios locales sin confirmar y no utiliza `--force`.
 - **Crear rama nueva y PR:** solicita rama, rama base, título y descripción. Si existen cambios locales, exige marcar expresamente la inclusión de todos ellos mediante `git add --all` y proporcionar un mensaje de commit. Después publica la rama y crea el PR.
-- **Fusionar Pull Request y volver a Main:** trabaja con el PR asociado al repositorio seleccionado, solicita confirmación, realiza el merge y actualiza la rama principal predeterminada con fast-forward. Los PR Draft se marcan como listos antes del merge. Si GitHub deja el PR pendiente en una merge queue o auto-merge, HookProiectum no lo marca como fusionado hasta que la API confirme ese estado. No ejecuta reset ni fuerza cambios locales.
+- **Fusionar Pull Request y volver a Main:** trabaja con el PR asociado al repositorio seleccionado, solicita confirmación y realiza el merge. Después abre una ventana CMD visible que ejecuta fetch, checkout y pull --ff-only de la rama principal predeterminada; la consola permanece abierta para revisar cada resultado. Los PR Draft se marcan como listos antes del merge. Si GitHub deja el PR pendiente en una merge queue o auto-merge, HookProiectum no lo marca como fusionado hasta que la API confirme ese estado. No ejecuta reset ni fuerza cambios locales.
+
+Al iniciar la aplicación se programa una detección inicial de todos los repositorios en un worker de fondo; el proceso es silencioso y la interfaz permanece receptiva. **Actualizar lista** ejecuta el mismo análisis en segundo plano y muestra el resumen solo cuando termina. La selección de repositorios y la reactivación de la ventana también solicitan la detección del repositorio correspondiente sin bloquear la interfaz. Las consultas Git/GitHub y la obtención de las ramas se realizan fuera del hilo de Qt; la tabla muestra `Consultando...` mientras llegan los resultados. Al detectar un PR vinculado a la rama activa, la asociación se guarda automáticamente y el botón alterna entre **Obtener Pull Request** y **Refrescar Pull Request**. Si la rama activa no coincide con ningún PR y el repositorio tiene exactamente un PR abierto, se asocia ese único PR; si hay varios, evita elegir uno arbitrariamente.
 
 La asociación se guarda dentro del registro individual del repositorio en
 `repos_config.json`, bajo la propiedad opcional `pull_request`. Los registros
@@ -190,3 +197,20 @@ Los scripts independientes también usan los nuevos criterios: `git-get_artifact
 - Las clases que no puedan instanciarse muestran su error en una pestaña individual. Los módulos sin interfaces muestran un aviso dentro del visor.
 - Recargar interfaces vuelve a importar el archivo y actualiza las capturas. Cerrar el visor retira el módulo temporal de sys.modules y las rutas temporales añadidas a sys.path.
 - La importación ejecuta el código del archivo seleccionado y los constructores de las clases capturadas. Solo debe seleccionarse código de confianza. El visor no ejecuta automáticamente todos los archivos Python del repositorio.
+
+
+## Servicio residente y bandeja del sistema
+
+- Al iniciar, HookProiectum permanece oculto y crea un icono en el área de notificación de Windows. No muestra la ventana ni siquiera de forma minimizada.
+- `assets/icon.png` se utiliza como icono de la aplicación, la ventana y la bandeja. En Windows se establece además el AppUserModelID mediante ctypes para que el sistema identifique la aplicación con su icono.
+- El menú del icono contiene **Abrir ventana**, **Reiniciar** y **Cerrar**. El doble clic sobre el icono abre la ventana maximizada.
+- La ventana no se muestra al iniciar. Se presenta maximizada al elegir Abrir ventana o hacer doble clic en el icono.
+- Al cerrar la ventana con X se muestran tres opciones: **Cerrar servicio**, **Minimizar en el tray** y **Cancelar**.
+- **Reiniciar** desde la bandeja o **Reiniciar Servicio** desde la toolbar superior inicia una instancia nueva con el mismo intérprete y argumentos y después cierra la actual. El botón de la toolbar solicita confirmación.
+- **Cerrar** desde el menú de bandeja termina la aplicación directamente.
+- Si Windows no ofrece un área de notificación disponible, HookProiectum abre la ventana maximizada y permite cerrarla normalmente.
+- El servicio es un proceso de escritorio residente en la sesión del usuario; no instala un servicio de Windows en segundo plano sin interfaz interactiva.
+
+## Estructura de carpetas
+
+Los paquetes config/, core/, services/ y ui/ están directamente en la raíz del proyecto. Los imports usan esos paquetes de primer nivel, por ejemplo: from services.git_service import GitService.

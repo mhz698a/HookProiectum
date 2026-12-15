@@ -14,7 +14,7 @@ from PyQt6.QtWidgets import (
     QVBoxLayout,
 )
 
-from hookproiectum.services.repository_tree_service import (
+from services.repository_tree_service import (
     RepositoryTreeService,
     TreeEntry,
     TreeSummary,

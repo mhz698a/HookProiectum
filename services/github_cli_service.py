@@ -6,7 +6,7 @@ import re
 import shutil
 from dataclasses import dataclass
 
-from hookproiectum.core.command_runner import run_command
+from core.command_runner import run_command
 
 
 @dataclass(frozen=True)
