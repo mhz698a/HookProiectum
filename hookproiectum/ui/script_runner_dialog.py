@@ -32,7 +32,6 @@ class ScriptRunnerDialog(QDialog):
         layout.addWidget(QLabel(f"Repositorio: {self.repository_path}"))
 
         self.script_combo = QComboBox()
-        self._populate_scripts()
         layout.addWidget(QLabel("Script:"))
         layout.addWidget(self.script_combo)
 
@@ -46,6 +45,8 @@ class ScriptRunnerDialog(QDialog):
         self.run_button.clicked.connect(self._run_script)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
+
+        self._populate_scripts()
 
     def _populate_scripts(self) -> None:
         self.scripts_directory.mkdir(parents=True, exist_ok=True)
