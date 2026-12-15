@@ -77,13 +77,16 @@ hookproiectum/
 │   ├── git_service.py          # Consultas y operaciones Git
 │   ├── github_cli_service.py   # Estado y autenticación de gh
 │   ├── pull_request_service.py # Operaciones de Pull Requests
+│   ├── artifact_service.py     # Ejecuciones, artefactos y Releases
 │   ├── pylance_service.py      # Control de Pylance
 │   └── vscode_service.py       # Localización de settings.json de VS Code
 └── ui/
     ├── main_window.py                  # Ventana principal
     ├── script_runner_dialog.py         # Ejecutor independiente de scripts
     ├── pull_request_dialog.py          # Selector de PR abiertos
-    └── create_branch_pr_dialog.py      # Formulario de rama y PR
+    ├── create_branch_pr_dialog.py      # Formulario de rama y PR
+    ├── artifact_download_dialog.py     # Descarga de artefactos
+    └── artifact_manager_dialog.py      # Archivos locales y publicación de Releases
 ```
 
 La ventana principal conserva `app.py` como punto de entrada. Los scripts de
@@ -103,7 +106,7 @@ La ventana principal se organiza en tres áreas:
 - **Tabla central:** Nombre, Ruta, Rama y Pull Request. Las cuatro columnas distribuyen el ancho disponible por igual.
 - **Toolbar inferior:** acciones contextuales para Pull Requests, artefactos, Issues, explorador de archivos, vista de árbol e interfaces PyQt.
 
-Las operaciones que se integrarán en etapas posteriores aparecen en la toolbar y permanecen deshabilitadas hasta que su servicio correspondiente esté conectado. Las acciones de Pull Request también dependerán de que exista un PR asociado al repositorio seleccionado.
+Las acciones de Pull Request, descarga de artefactos y gestión de Releases están conectadas. Las acciones restantes aparecen deshabilitadas hasta su etapa de integración. La fusión de PR depende de que el repositorio seleccionado tenga un Pull Request abierto asociado.
 
 El ejecutor general de scripts se conserva como diálogo independiente en **Herramientas → Ejecutar script...**, utilizando la carpeta scripts/ y el repositorio seleccionado como directorio de trabajo.
 
@@ -132,3 +135,26 @@ asociado a un repositorio no se comparte con otros repositorios.
 Los scripts auxiliares de PR ya no utilizan `.current_pr.tmp`. Cuando se
 ejecutan independientemente, los scripts que necesitan un número de PR lo
 reciben como argumento o lo solicitan explícitamente.
+
+## Artefactos de GitHub Actions y Releases
+
+**Descargar artefactos**
+
+- Si el repositorio seleccionado tiene un Pull Request asociado, se utiliza la rama y el SHA actual de su revisión. De lo contrario, se utiliza la rama y el SHA de `HEAD` local.
+- La consulta de ejecuciones filtra simultáneamente por rama y SHA exactos. No se selecciona automáticamente una ejecución anterior por similitud de rama.
+- El diálogo muestra workflow, ejecución, estado, commit y los artefactos publicados en esa ejecución.
+- Solo habilita la descarga de artefactos no expirados pertenecientes a ejecuciones completadas correctamente.
+- Cada descarga se coloca en una carpeta propia bajo el destino elegido. No se limpia ni elimina el contenido existente de la carpeta de destino.
+- Los archivos descargados se registran en la propiedad opcional `artifact_files` del repositorio en `repos_config.json`.
+
+**Gestionar artefactos y publicar Releases**
+
+- El diálogo administra la lista local de archivos que pueden adjuntarse a un Release.
+- Permite agregar archivos desde el disco y quitar referencias de la lista sin borrar los archivos originales.
+- Muestra los Releases existentes, su tag, nombre, estado y fecha.
+- La publicación solicita tag, título, destino, descripción y archivos adjuntos.
+- Admite borrador, prerelease y generación automática de notas.
+- No elimina tags ni Releases existentes. Si GitHub rechaza un tag o Release ya existente, el error se presenta sin intentar sustituir la versión anterior.
+- Los archivos registrados permanecen vinculados al repositorio seleccionado, no se comparten entre repositorios.
+
+Los scripts independientes también usan los nuevos criterios: `git-get_artifact.bat` recibe un ID de ejecución, un nombre de artefacto opcional y un destino; `git-publish_release.py` recibe un tag, título y archivos explícitos. La publicación ya no elimina tags ni Releases previos.
