@@ -11,6 +11,7 @@ from PyQt6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
     QFileDialog,
+    QHeaderView,
     QFormLayout,
     QHBoxLayout,
     QLabel,
@@ -58,7 +59,7 @@ class ArtifactManagerDialog(QDialog):
         self.assets_table = QTableWidget(0, 3)
         self.assets_table.setHorizontalHeaderLabels(["Archivo", "Tamaño", "Ubicación"])
         self.assets_table.horizontalHeader().setSectionResizeMode(
-            self.assets_table.horizontalHeader().ResizeMode.Stretch
+            QHeaderView.ResizeMode.Stretch
         )
         self.assets_table.verticalHeader().setVisible(False)
         self.assets_table.setSelectionBehavior(
@@ -87,7 +88,7 @@ class ArtifactManagerDialog(QDialog):
             ["Tag", "Nombre", "Estado", "Publicado"]
         )
         self.releases_table.horizontalHeader().setSectionResizeMode(
-            self.releases_table.horizontalHeader().ResizeMode.Stretch
+            QHeaderView.ResizeMode.Stretch
         )
         self.releases_table.verticalHeader().setVisible(False)
         self.releases_table.setSelectionBehavior(
@@ -137,14 +138,17 @@ class ArtifactManagerDialog(QDialog):
         self.status_label.setWordWrap(True)
         layout.addWidget(self.status_label)
 
-        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        buttons = QDialogButtonBox()
         self.publish_button = buttons.addButton(
             "Publicar Release",
-            QDialogButtonBox.ButtonRole.AcceptRole,
+            QDialogButtonBox.ButtonRole.ActionRole,
         )
         self.publish_button.clicked.connect(self._publish_release)
-        buttons.rejected.connect(self.reject)
-        buttons.button(QDialogButtonBox.StandardButton.Close).clicked.connect(self.accept)
+        close_button = buttons.addButton(
+            "Cerrar",
+            QDialogButtonBox.ButtonRole.RejectRole,
+        )
+        close_button.clicked.connect(self.reject)
         layout.addWidget(buttons)
 
         self._refresh_assets_table()
