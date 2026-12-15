@@ -140,14 +140,13 @@ class GitService:
         repository_path: str | os.PathLike[str],
         branch_name: str | None = None,
     ) -> CommandResult:
-        branch = branch_name or self.current_branch(repository_path)
-        if not branch:
-            raise RuntimeError("No se pudo determinar la rama local para actualizar.")
-        return self.run(
-            repository_path,
-            ["pull", "--ff-only", "origin", branch],
-            timeout=300,
-        )
+        if branch_name:
+            arguments = ["pull", "--ff-only", "origin", branch_name]
+        else:
+            # Usa el upstream configurado por gh pr checkout. Es importante
+            # para PR procedentes de forks, cuyo remoto puede no ser origin.
+            arguments = ["pull", "--ff-only"]
+        return self.run(repository_path, arguments, timeout=300)
 
     def switch_to_remote_branch(
         self,
