@@ -1,82 +1,83 @@
 @echo off
-setlocal enabledelayedexpansion
+setlocal
 chcp 65001 > nul
 
-echo ===================================================
-echo    [PASO 2] FUSIONAR (MERGE) PR A MAIN CON GH CLI
-echo ===================================================
-echo.
+set "PR_NUMBER=%~1"
+if "%PR_NUMBER%"=="" (
+    set /p "PR_NUMBER=Numero del Pull Request que deseas fusionar: "
+)
 
-REM 1. Comprobar si GitHub CLI "gh" esta instalado
+if "%PR_NUMBER%"=="" (
+    echo [ERROR] Debes indicar un numero de Pull Request.
+    pause
+    exit /b 1
+)
+
 where gh >nul 2>nul
-if !errorlevel! neq 0 (
-    echo [ERROR] GitHub CLI "gh" no esta instalado o no esta en el PATH.
-    echo Instalalo desde: https://cli.github.com/
+if errorlevel 1 (
+    echo [ERROR] GitHub CLI no esta instalado o no esta en PATH.
     pause
     exit /b 1
 )
 
-REM 2. Comprobar si hay una sesion activa en gh
 gh auth status >nul 2>nul
-if !errorlevel! neq 0 (
-    echo [ERROR] No has iniciado sesion en GitHub CLI.
-    echo Ejecuta "gh auth login" en la terminal antes de continuar.
+if errorlevel 1 (
+    echo [ERROR] No existe una sesion activa de GitHub CLI.
     pause
     exit /b 1
 )
 
-REM 3. Leer el numero de la PR guardado por el primer script
-if not exist .current_pr.tmp (
-    echo [ERROR] No se detecto ninguna PR activa en pruebas.
-    echo Ejecuta primero "1_traer_pr.bat".
+for /f "delims=" %%b in ('gh pr view "%PR_NUMBER%" --json baseRefName --jq ".baseRefName"') do set "BASE_BRANCH=%%b"
+if "%BASE_BRANCH%"=="" (
+    echo [ERROR] No se pudo determinar la rama base del PR.
     pause
     exit /b 1
 )
 
-set /p PR_NUMBER=<.current_pr.tmp
-set PR_NUMBER=%PR_NUMBER: =%
+echo Se fusionara el PR #%PR_NUMBER% hacia "%BASE_BRANCH%".
+set /p "CONFIRM=Continuar? (S/N): "
+if /i not "%CONFIRM%"=="S" exit /b 0
 
-echo Detectada la PR #%PR_NUMBER% en revision.
-echo.
-set /p CONFIRM="Deseas hacer merge de la PR #%PR_NUMBER% a main? (S/N): "
-
-if /i "%CONFIRM%" neq "S" (
-    echo.
-    echo [INFO] Operacion cancelada.
-    pause
-    exit /b 0
+git status --porcelain
+if not errorlevel 1 (
+    for /f "delims=" %%s in ('git status --porcelain') do (
+        echo [ERROR] Hay cambios locales. Guarda o confirma los cambios antes de fusionar.
+        pause
+        exit /b 1
+    )
 )
 
-REM 3.5 Quitar estado Draft si la PR es un borrador
-echo.
-echo [Prerrequisito] Asegurando que la PR #%PR_NUMBER% no sea un Draft...
-gh pr ready %PR_NUMBER% >nul 2>nul
-
-REM 4. Hacer el Merge en GitHub mediante GH CLI
-echo.
-echo [1/3] Fusionando PR #%PR_NUMBER% en GitHub...
-gh pr merge %PR_NUMBER% --merge --delete-branch
-if !errorlevel! neq 0 (
-    echo [ERROR] No se pudo hacer el merge de la PR #%PR_NUMBER%.
-    echo Verifica si hay conflictos o si la PR ya fue cerrada/fusionada.
+gh pr merge "%PR_NUMBER%" --merge --delete-branch
+if errorlevel 1 (
+    echo [ERROR] No se pudo fusionar el PR #%PR_NUMBER%.
     pause
     exit /b 1
 )
 
-REM 5. Traer los cambios actualizados a main local
-echo.
-echo [2/3] Cambiando a main y actualizando repositorio local...
-git checkout main
-git pull origin main
+git fetch origin --prune
+if errorlevel 1 (
+    echo [AVISO] El PR se fusiono, pero no se pudieron actualizar las referencias remotas.
+    pause
+    exit /b 1
+)
 
-REM 6. Limpieza local
-echo.
-echo [3/3] Eliminando rama local temporal pr-%PR_NUMBER%...
-git branch -D pr-%PR_NUMBER% >nul 2>nul
-if exist .current_pr.tmp del .current_pr.tmp
+git checkout "%BASE_BRANCH%"
+if errorlevel 1 (
+    git checkout --track -b "%BASE_BRANCH%" "origin/%BASE_BRANCH%"
+)
+if errorlevel 1 (
+    echo [AVISO] El PR se fusiono, pero no se pudo cambiar a la rama base.
+    pause
+    exit /b 1
+)
+
+git pull --ff-only origin "%BASE_BRANCH%"
+if errorlevel 1 (
+    echo [AVISO] El PR se fusiono, pero la rama base no pudo actualizarse por fast-forward.
+    pause
+    exit /b 1
+)
 
 echo.
-echo ===================================================
-echo  ¡PROCESO COMPLETADO! La PR #%PR_NUMBER% ha sido fusionada.
-echo ===================================================
+echo PR #%PR_NUMBER% fusionado. Rama activa: %BASE_BRANCH%.
 pause
