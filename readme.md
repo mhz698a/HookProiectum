@@ -18,9 +18,9 @@ repositorios locales y ejecutar scripts auxiliares desde una ventana grafica.
   - Crear ramas, confirmar cambios y ejecutar `push`.
   - Fusionar Pull Requests y volver a la rama `main`.
   - Descargar artefactos de GitHub Actions.
-  - Crear issues etiquetados con GitHub CLI.
+  - Crear Issues con título, descripción, etiquetas y asignados mediante GitHub CLI.
   - Publicar releases con instaladores `.exe`.
-  - Generar una vista de arbol del directorio y contar las lineas de los archivos.
+  - Mostrar el árbol de directorios con conteos de carpetas, archivos y líneas, y copiarlo al portapapeles.
   - Mostrar interfaces PyQt como capturas.
   - Activar o desactivar Pylance en VS Code.
 
@@ -78,6 +78,8 @@ hookproiectum/
 │   ├── github_cli_service.py   # Estado y autenticación de gh
 │   ├── pull_request_service.py # Operaciones de Pull Requests
 │   ├── artifact_service.py     # Ejecuciones, artefactos y Releases
+│   ├── issue_service.py        # Creación de Issues mediante GitHub CLI
+│   ├── repository_tree_service.py # Árbol local y conteo de líneas
 │   ├── pylance_service.py      # Control de Pylance
 │   └── vscode_service.py       # Localización de settings.json de VS Code
 └── ui/
@@ -86,7 +88,9 @@ hookproiectum/
     ├── pull_request_dialog.py          # Selector de PR abiertos
     ├── create_branch_pr_dialog.py      # Formulario de rama y PR
     ├── artifact_download_dialog.py     # Descarga de artefactos
-    └── artifact_manager_dialog.py      # Archivos locales y publicación de Releases
+    ├── artifact_manager_dialog.py      # Archivos locales y publicación de Releases
+    ├── create_issue_dialog.py          # Formulario para Issues
+    └── repository_tree_dialog.py       # Árbol, conteos y copia al portapapeles
 ```
 
 La ventana principal conserva `app.py` como punto de entrada. Los scripts de
@@ -106,7 +110,7 @@ La ventana principal se organiza en tres áreas:
 - **Tabla central:** Nombre, Ruta, Rama y Pull Request. Las cuatro columnas distribuyen el ancho disponible por igual.
 - **Toolbar inferior:** acciones contextuales para Pull Requests, artefactos, Issues, explorador de archivos, vista de árbol e interfaces PyQt.
 
-Las acciones de Pull Request, descarga de artefactos y gestión de Releases están conectadas. Las acciones restantes aparecen deshabilitadas hasta su etapa de integración. La fusión de PR depende de que el repositorio seleccionado tenga un Pull Request abierto asociado.
+Las acciones de Pull Request, descarga de artefactos, gestión de Releases, creación de Issues, explorador y vista de árbol están conectadas. La acción pendiente es la localización y visualización de interfaces PyQt. La fusión de PR depende de que el repositorio seleccionado tenga un Pull Request abierto asociado.
 
 El ejecutor general de scripts se conserva como diálogo independiente en **Herramientas → Ejecutar script...**, utilizando la carpeta scripts/ y el repositorio seleccionado como directorio de trabajo.
 
@@ -158,3 +162,20 @@ reciben como argumento o lo solicitan explícitamente.
 - Los archivos registrados permanecen vinculados al repositorio seleccionado, no se comparten entre repositorios.
 
 Los scripts independientes también usan los nuevos criterios: `git-get_artifact.bat` recibe un ID de ejecución, un nombre de artefacto opcional y un destino; `git-publish_release.py` recibe un tag, título y archivos explícitos. La publicación ya no elimina tags ni Releases previos.
+
+
+## Issues
+
+- **Crear Issue** abre un formulario con título, descripción Markdown, etiquetas y asignados opcionales.
+- La etiqueta jules del script heredado se conserva como valor inicial, pero puede editarse o eliminarse.
+- La creación se ejecuta con el comando gh issue create desde el directorio del repositorio seleccionado. Se requiere GitHub CLI instalada y autenticada.
+- El formulario evita el modo interactivo de la CLI y presenta la URL devuelta por GitHub al finalizar.
+
+## Explorador y vista de árbol
+
+- **Abrir en el explorador** abre la carpeta registrada en el Explorador de Windows. No ejecuta operaciones Git ni modifica archivos.
+- **Obtener vista de árbol** presenta la estructura del repositorio en un diálogo PyQt6. El resumen incluye carpetas, archivos, archivos con conteo de líneas, líneas totales y errores de acceso/lectura.
+- Se mantienen las exclusiones del visor anterior: .git, __pycache__, node_modules, .vscode, .venv, env, dist, build, __docs__, .github y extern.
+- El conteo de líneas conserva la lista de extensiones del visor heredado. Los enlaces simbólicos se muestran como elementos y no se recorren.
+- **Copiar árbol** coloca la representación textual completa y la ruta inspeccionada en el portapapeles. Expandir y contraer solo afecta la visualización.
+- scripts/tree_viewer.py y scripts/git-crear_issue.py permanecen disponibles para su ejecución independiente desde el ejecutor de scripts.

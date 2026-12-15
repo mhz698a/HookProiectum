@@ -6,8 +6,8 @@ import os
 from pathlib import Path
 from typing import Any
 
-from PyQt6.QtCore import Qt
-from PyQt6.QtGui import QAction
+from PyQt6.QtCore import Qt, QUrl
+from PyQt6.QtGui import QAction, QDesktopServices
 from PyQt6.QtWidgets import (
     QDialog,
     QFileDialog,
@@ -23,13 +23,17 @@ from hookproiectum.config.repository_store import RepositoryStore
 from hookproiectum.services.artifact_service import ArtifactService
 from hookproiectum.services.git_service import GitService
 from hookproiectum.services.github_cli_service import GitHubCLIService
+from hookproiectum.services.issue_service import GitHubIssueService
+from hookproiectum.services.repository_tree_service import RepositoryTreeService
 from hookproiectum.services.pull_request_service import PullRequestService
 from hookproiectum.services.pylance_service import PylanceService
 from hookproiectum.services.vscode_service import VSCodeService
 from hookproiectum.ui.artifact_download_dialog import ArtifactDownloadDialog
 from hookproiectum.ui.artifact_manager_dialog import ArtifactManagerDialog
 from hookproiectum.ui.create_branch_pr_dialog import CreateBranchPullRequestDialog
+from hookproiectum.ui.create_issue_dialog import CreateIssueDialog
 from hookproiectum.ui.pull_request_dialog import PullRequestDialog
+from hookproiectum.ui.repository_tree_dialog import RepositoryTreeDialog
 from hookproiectum.ui.script_runner_dialog import ScriptRunnerDialog
 
 
@@ -50,6 +54,8 @@ class HookProiectumWindow(QMainWindow):
         self.repository_store = RepositoryStore()
         self.git_service = GitService()
         self.github_cli_service = GitHubCLIService()
+        self.issue_service = GitHubIssueService()
+        self.repository_tree_service = RepositoryTreeService()
         self.pull_request_service = PullRequestService()
         self.artifact_service = ArtifactService()
         self.vscode_service = VSCodeService()
@@ -194,21 +200,21 @@ class HookProiectumWindow(QMainWindow):
                 "Crear Issue",
                 "Crear un Issue en el repositorio seleccionado.",
                 False,
-                None,
+                self.create_issue,
             ),
             (
                 "open_explorer",
                 "Abrir en el explorador",
                 "Abrir la carpeta del repositorio en el Explorador de Windows.",
                 False,
-                None,
+                self.open_repository_explorer,
             ),
             (
                 "tree_view",
                 "Obtener vista de árbol",
-                "Mostrar el árbol de directorios y los conteos de archivos.",
+                "Mostrar el árbol de directorios, archivos y conteos de líneas.",
                 False,
-                None,
+                self.show_repository_tree,
             ),
             (
                 "pyqt_interfaces",
@@ -452,6 +458,103 @@ class HookProiectumWindow(QMainWindow):
 
     def _show_operation_error(self, title: str, error: Exception) -> None:
         QMessageBox.critical(self, title, str(error))
+
+    def _selected_repository_folder(self) -> str | None:
+        """Valida la carpeta registrada sin exigir que siga siendo un repo Git."""
+        repository = self._selected_repository()
+        if repository is None:
+            return None
+
+        path = Path(str(repository.get("ruta", ""))).expanduser()
+        if not path.is_dir():
+            QMessageBox.warning(
+                self,
+                "Carpeta no disponible",
+                f"La carpeta registrada ya no existe o no es accesible:\n{path}",
+            )
+            return None
+        return str(path.resolve())
+
+    # ------------------------------------------------------------------
+    # Issues y herramientas de repositorio
+    # ------------------------------------------------------------------
+
+    def create_issue(self) -> None:
+        """Redacta y crea un Issue en el repositorio seleccionado."""
+        repository_path = self._selected_repository_path()
+        if repository_path is None:
+            return
+
+        try:
+            status = self.github_cli_service.get_status()
+        except (OSError, RuntimeError, ValueError) as error:
+            self._show_operation_error("Crear Issue", error)
+            return
+
+        if not status.installed or not status.authenticated:
+            detail = status.details or "GitHub CLI no está autenticada."
+            QMessageBox.warning(
+                self,
+                "Crear Issue",
+                "Se necesita GitHub CLI instalada y autenticada para crear un Issue.\n\n"
+                f"{detail}",
+            )
+            return
+
+        dialog = CreateIssueDialog(self)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+
+        try:
+            issue_url = self.issue_service.create_issue(
+                repository_path,
+                title=dialog.issue_title,
+                body=dialog.issue_body,
+                labels=dialog.labels,
+                assignees=dialog.assignees,
+            )
+        except (OSError, RuntimeError, ValueError, FileNotFoundError) as error:
+            self._show_operation_error("Crear Issue", error)
+            return
+
+        QMessageBox.information(
+            self,
+            "Issue creado",
+            f"El Issue se creó correctamente.\n\n{issue_url}",
+        )
+
+    def open_repository_explorer(self) -> None:
+        """Abre la carpeta registrada en el explorador del sistema."""
+        repository_path = self._selected_repository_folder()
+        if repository_path is None:
+            return
+
+        opened = QDesktopServices.openUrl(
+            QUrl.fromLocalFile(repository_path)
+        )
+        if not opened:
+            QMessageBox.warning(
+                self,
+                "Abrir en el explorador",
+                "Windows no pudo abrir la carpeta seleccionada.\n\n"
+                f"{repository_path}",
+            )
+
+    def show_repository_tree(self) -> None:
+        """Muestra el árbol, los conteos y la acción para copiar el resultado."""
+        repository_path = self._selected_repository_folder()
+        if repository_path is None:
+            return
+
+        try:
+            dialog = RepositoryTreeDialog(
+                repository_path,
+                self.repository_tree_service,
+                self,
+            )
+            dialog.exec()
+        except (OSError, RuntimeError, ValueError) as error:
+            self._show_operation_error("Vista de árbol", error)
 
     # ------------------------------------------------------------------
     # Pull Requests
