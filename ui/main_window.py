@@ -115,8 +115,9 @@ class HookProiectumWindow(QMainWindow):
         )
         self.repository_table.setShowGrid(True)
         self.repository_table.setSortingEnabled(False)
+        self._pr_detection_in_progress = False
         self.repository_table.itemSelectionChanged.connect(
-            self._update_selection_actions
+            self._on_repository_selection_changed
         )
         self.setCentralWidget(self.repository_table)
 
@@ -176,7 +177,7 @@ class HookProiectumWindow(QMainWindow):
         action_definitions = [
             (
                 "get_refresh_pr",
-                "Obtener/Actualizar Pull Request",
+                "Obtener Pull Request",
                 "Seleccionar un PR abierto y obtener su rama local.",
                 False,
                 self.get_refresh_pull_request,
@@ -537,6 +538,45 @@ class HookProiectumWindow(QMainWindow):
         except (KeyError, TypeError, ValueError):
             return None
 
+    def _on_repository_selection_changed(self) -> None:
+        self._update_selection_actions()
+        if self._pr_detection_in_progress:
+            return
+        self._sync_selected_repository_pull_request()
+
+    def _sync_selected_repository_pull_request(self) -> None:
+        """Asocia automáticamente el PR que GitHub CLI reconoce para la rama activa."""
+        repository = self._selected_repository()
+        if repository is None:
+            return
+        repository_path = os.path.normpath(str(repository.get("ruta", "")))
+        if not repository_path or not os.path.isdir(repository_path):
+            return
+        if not self.git_service.is_repository(repository_path):
+            return
+
+        self._pr_detection_in_progress = True
+        try:
+            pull_request = self._detect_pull_request_for_repository(repository)
+            if pull_request is None:
+                return
+
+            pr_data = pull_request.to_dict()
+            previous = repository.get("pull_request")
+            if isinstance(previous, dict) and previous == pr_data:
+                return
+
+            repository["pull_request"] = pr_data
+            if self._save_repositories():
+                self.refresh_table(select_path=repository_path)
+            else:
+                self._update_selection_actions()
+        except (OSError, RuntimeError, ValueError, FileNotFoundError):
+            # La selección de una fila no debe interrumpirse si GitHub CLI no responde.
+            return
+        finally:
+            self._pr_detection_in_progress = False
+
     def _update_selection_actions(self) -> None:
         repository_selected = self._selected_repository() is not None
         pull_request_selected = self._selected_pull_request() is not None
@@ -548,6 +588,19 @@ class HookProiectumWindow(QMainWindow):
             if self._action_requires_pr[key]:
                 enabled = enabled and pull_request_selected
             action.setEnabled(enabled)
+
+        pull_request_action = self.repository_actions.get("get_refresh_pr")
+        if pull_request_action is not None:
+            if pull_request_selected:
+                pull_request_action.setText("Refrescar Pull Request")
+                pull_request_action.setToolTip(
+                    "Actualizar directamente el Pull Request asociado usando Windows Terminal."
+                )
+            else:
+                pull_request_action.setText("Obtener Pull Request")
+                pull_request_action.setToolTip(
+                    "Seleccionar un Pull Request abierto y asociarlo al repositorio."
+                )
 
 
     def _selected_repository_path(self) -> str | None:
@@ -739,21 +792,36 @@ class HookProiectumWindow(QMainWindow):
                 )
                 return
 
-            pull_requests = self.pull_request_service.list_open(repository_path)
-            if not pull_requests:
-                QMessageBox.information(
-                    self,
-                    "Pull Requests",
-                    "No hay Pull Requests abiertos en este repositorio.",
+            selected = None
+            associated_number = self._selected_pull_request()
+            if associated_number is not None:
+                # Cuando ya existe una asociación, se refresca ese PR directamente.
+                selected = self.pull_request_service.get(
+                    repository_path,
+                    associated_number,
                 )
-                return
+                if selected.state != "OPEN":
+                    repository.pop("pull_request", None)
+                    self._save_repositories()
+                    self.refresh_table(select_path=repository_path)
+                    selected = None
 
-            dialog = PullRequestDialog(pull_requests, self)
-            if dialog.exec() != QDialog.DialogCode.Accepted:
-                return
-            selected = dialog.selected_pull_request
             if selected is None:
-                return
+                pull_requests = self.pull_request_service.list_open(repository_path)
+                if not pull_requests:
+                    QMessageBox.information(
+                        self,
+                        "Pull Requests",
+                        "No hay Pull Requests abiertos en este repositorio.",
+                    )
+                    return
+
+                dialog = PullRequestDialog(pull_requests, self)
+                if dialog.exec() != QDialog.DialogCode.Accepted:
+                    return
+                selected = dialog.selected_pull_request
+                if selected is None:
+                    return
 
             terminal_name = self.pull_request_service.open_update_terminal(
                 repository_path,
@@ -772,7 +840,7 @@ class HookProiectumWindow(QMainWindow):
             QMessageBox.information(
                 self,
                 "Actualización iniciada",
-                f"Se abrió {terminal_name} para actualizar el Pull Request "
+                f"Se abrió {terminal_name} para refrescar el Pull Request "
                 f"#{selected.number}.\n\n"
                 "El proceso de Git y GitHub CLI se ejecuta en esa terminal; "
                 "su salida y cualquier error permanecerán visibles.",

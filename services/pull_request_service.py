@@ -150,9 +150,28 @@ class PullRequestService:
         repository_path: str,
         branch_name: str,
     ) -> PullRequestInfo | None:
-        """Encuentra el PR más reciente asociado a la rama local indicada."""
+        """Resuelve primero el PR vinculado a la rama actual y después usa el listado."""
         if not branch_name or branch_name.startswith("(detached:"):
             return None
+
+        # gh pr view sin número consulta el PR asociado al contexto de la rama
+        # activa. Esto también reconoce ramas seleccionadas desde VS Code/GitHub PR.
+        current_result = self._gh(
+            repository_path,
+            ["pr", "view", "--json", self.PR_FIELDS],
+            timeout=45,
+        )
+        if current_result.ok:
+            try:
+                payload = json.loads(current_result.stdout)
+            except json.JSONDecodeError as error:
+                raise ValueError(
+                    "GitHub CLI devolvió información inválida para el Pull Request de la rama actual."
+                ) from error
+            if isinstance(payload, dict):
+                current_pull_request = self._from_payload(payload)
+                if current_pull_request.head_branch == branch_name:
+                    return current_pull_request
 
         result = self._gh(
             repository_path,
@@ -196,9 +215,8 @@ class PullRequestService:
             candidates = open_matches or matches
             return max(candidates, key=lambda item: item.updated_at)
 
-        # En un repositorio importado puede estar activa la rama base mientras
-        # existe un único PR abierto en otra rama. Solo se asocia si no hay
-        # ambigüedad; con varios PR, la selección sigue siendo manual.
+        # En una rama base sin PR vinculado, solo se asocia automáticamente
+        # cuando existe exactamente un PR abierto en el repositorio.
         open_pull_requests = self.list_open(repository_path)
         if len(open_pull_requests) == 1:
             return open_pull_requests[0]
