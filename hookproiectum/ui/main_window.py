@@ -20,11 +20,14 @@ from PyQt6.QtWidgets import (
 )
 
 from hookproiectum.config.repository_store import RepositoryStore
+from hookproiectum.services.artifact_service import ArtifactService
 from hookproiectum.services.git_service import GitService
 from hookproiectum.services.github_cli_service import GitHubCLIService
 from hookproiectum.services.pull_request_service import PullRequestService
 from hookproiectum.services.pylance_service import PylanceService
 from hookproiectum.services.vscode_service import VSCodeService
+from hookproiectum.ui.artifact_download_dialog import ArtifactDownloadDialog
+from hookproiectum.ui.artifact_manager_dialog import ArtifactManagerDialog
 from hookproiectum.ui.create_branch_pr_dialog import CreateBranchPullRequestDialog
 from hookproiectum.ui.pull_request_dialog import PullRequestDialog
 from hookproiectum.ui.script_runner_dialog import ScriptRunnerDialog
@@ -48,6 +51,7 @@ class HookProiectumWindow(QMainWindow):
         self.git_service = GitService()
         self.github_cli_service = GitHubCLIService()
         self.pull_request_service = PullRequestService()
+        self.artifact_service = ArtifactService()
         self.vscode_service = VSCodeService()
         self.pylance_service = PylanceService(self.vscode_service)
         self.repositories: list[dict[str, Any]] = []
@@ -174,16 +178,16 @@ class HookProiectumWindow(QMainWindow):
             (
                 "download_artifacts",
                 "Descargar artefactos",
-                "Consultar y descargar artefactos de GitHub Actions.",
+                "Consultar y descargar artefactos de GitHub Actions del commit exacto.",
                 False,
-                None,
+                self.download_artifacts,
             ),
             (
                 "manage_artifacts",
                 "Gestionar artefactos",
-                "Administrar artefactos locales y publicar Releases.",
+                "Administrar archivos locales y publicar Releases en GitHub.",
                 False,
-                None,
+                self.manage_artifacts,
             ),
             (
                 "create_issue",
@@ -752,6 +756,128 @@ class HookProiectumWindow(QMainWindow):
             f"Pull Request #{number} fusionado correctamente.\n\n"
             f"Rama principal local actualizada: {default_branch}",
         )
+
+    # ------------------------------------------------------------------
+    # Artefactos y Releases
+    # ------------------------------------------------------------------
+
+    def _artifact_source_revision(
+        self,
+        repository: dict[str, Any],
+        repository_path: str,
+    ) -> tuple[str, str]:
+        """Obtiene rama y SHA exactos del PR asociado o del HEAD local."""
+        pr_data = repository.get("pull_request")
+        if isinstance(pr_data, dict) and pr_data.get("number"):
+            pr_state = str(pr_data.get("state") or "OPEN").upper()
+            if pr_state in {"OPEN", "MERGED", "MERGE_PENDING"}:
+                pull_request = self.pull_request_service.get(
+                    repository_path,
+                    int(pr_data["number"]),
+                )
+                if not pull_request.head_branch or not pull_request.head_sha:
+                    raise ValueError(
+                        "GitHub no devolvió la rama y el SHA de la revisión del PR asociado."
+                    )
+                repository["pull_request"] = pull_request.to_dict()
+                return pull_request.head_branch, pull_request.head_sha
+
+        branch = self.git_service.current_branch(repository_path)
+        commit_sha = self.git_service.head_commit_sha(repository_path)
+        if not branch or branch.startswith("(detached:"):
+            raise ValueError(
+                "No se pudo determinar una rama local. Selecciona un repositorio "
+                "con una rama activa o asocia un Pull Request."
+            )
+        if not commit_sha:
+            raise ValueError("No se pudo obtener el SHA del commit actual.")
+        return branch, commit_sha
+
+    def download_artifacts(self) -> None:
+        """Consulta ejecuciones del commit exacto y guarda los artefactos elegidos."""
+        repository = self._selected_repository()
+        repository_path = self._selected_repository_path()
+        if repository is None or repository_path is None:
+            return
+
+        try:
+            branch, commit_sha = self._artifact_source_revision(
+                repository,
+                repository_path,
+            )
+        except (OSError, RuntimeError, ValueError, FileNotFoundError) as error:
+            self._show_operation_error("Localizar artefactos", error)
+            return
+
+        dialog = ArtifactDownloadDialog(
+            self.artifact_service,
+            repository_path,
+            branch=branch,
+            commit_sha=commit_sha,
+            parent=self,
+        )
+        dialog.exec()
+
+        downloaded_files: list[str] = []
+        for downloaded_directory in dialog.downloaded_paths:
+            directory = Path(downloaded_directory)
+            if not directory.is_dir():
+                continue
+            for file_path in directory.rglob("*"):
+                if file_path.is_file():
+                    downloaded_files.append(str(file_path.resolve()))
+
+        if downloaded_files:
+            current_paths = repository.get("artifact_files", [])
+            if not isinstance(current_paths, list):
+                current_paths = []
+            normalized = {
+                os.path.normcase(os.path.normpath(str(item)))
+                for item in current_paths
+                if isinstance(item, str)
+            }
+            for file_path in downloaded_files:
+                key = os.path.normcase(os.path.normpath(file_path))
+                if key not in normalized:
+                    current_paths.append(file_path)
+                    normalized.add(key)
+            repository["artifact_files"] = current_paths
+            if self._save_repositories():
+                QMessageBox.information(
+                    self,
+                    "Artefactos registrados",
+                    f"Se incorporaron {len(downloaded_files)} archivo(s) "
+                    "descargado(s) al gestor del repositorio.",
+                )
+
+    def manage_artifacts(self) -> None:
+        """Abre el gestor de archivos locales y publicación de Releases."""
+        repository = self._selected_repository()
+        repository_path = self._selected_repository_path()
+        if repository is None or repository_path is None:
+            return
+
+        try:
+            target_branch = self.pull_request_service.default_branch(repository_path)
+        except (OSError, RuntimeError, ValueError, FileNotFoundError):
+            target_branch = self.git_service.current_branch(repository_path) or ""
+
+        stored_assets = repository.get("artifact_files", [])
+        if not isinstance(stored_assets, list):
+            stored_assets = []
+
+        dialog = ArtifactManagerDialog(
+            self.artifact_service,
+            repository_path,
+            repository_name=str(repository.get("nombre") or Path(repository_path).name),
+            asset_paths=[item for item in stored_assets if isinstance(item, str)],
+            target_branch=target_branch,
+            parent=self,
+        )
+        dialog.exec()
+
+        repository["artifact_files"] = dialog.asset_paths
+        self._save_repositories()
 
     # ------------------------------------------------------------------
     # Herramientas superiores
