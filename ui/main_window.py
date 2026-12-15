@@ -141,9 +141,9 @@ class HookProiectumWindow(QMainWindow):
         self.remove_repository_action.triggered.connect(self.remove_repository)
         toolbar.addAction(self.remove_repository_action)
 
-        self.refresh_repositories_action = QAction("Actualizar repositorios", self)
+        self.refresh_repositories_action = QAction("Actualizar lista", self)
         self.refresh_repositories_action.setToolTip(
-            "Actualizar ramas y detectar o sincronizar los Pull Requests asociados."
+            "Volver a consultar el estado local y detectar o actualizar los Pull Requests asociados en GitHub."
         )
         self.refresh_repositories_action.triggered.connect(self.refresh_repositories)
         toolbar.addAction(self.refresh_repositories_action)
@@ -796,7 +796,7 @@ class HookProiectumWindow(QMainWindow):
                 self,
                 "Actualización iniciada",
                 f"Se abrió {terminal_name} para actualizar el Pull Request "
-                f"#{selected.number}.\\n\\n"
+                f"#{selected.number}.\n\n"
                 "El proceso de Git y GitHub CLI se ejecuta en esa terminal; "
                 "su salida y cualquier error permanecerán visibles.",
             )
