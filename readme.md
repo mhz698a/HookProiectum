@@ -61,3 +61,29 @@ Este programa esta desarrollado con Python, PyQt6 y GitHub CLI (`gh`).
 
 Los archivos `.py` se ejecutan con el interprete de Python que ejecuta la
 aplicacion. Los archivos `.bat` se ejecutan mediante `cmd.exe`.
+
+## Arquitectura interna
+
+La lógica compartida de la aplicación se organiza dentro del paquete `hookproiectum/`:
+
+```text
+hookproiectum/
+├── core/
+│   ├── command_runner.py       # Ejecución común de procesos externos
+│   └── repository_context.py   # Contexto normalizado del repositorio
+├── config/
+│   └── repository_store.py     # Persistencia de repositorios
+└── services/
+    ├── git_service.py          # Consultas y operaciones Git
+    ├── github_cli_service.py   # Estado y autenticación de gh
+    └── vscode_service.py       # Localización de settings.json de VS Code
+```
+
+La ventana principal conserva `app.py` como punto de entrada. Los scripts de
+`scripts/` siguen disponibles durante la migración y se integrarán
+progresivamente con estos servicios.
+
+El almacenamiento mantiene el formato anterior de
+`%APPDATA%\HookProiectum\repos_config.json`, con los campos `nombre` y
+`ruta`. Las escrituras del archivo de configuración se realizan mediante un
+archivo temporal y sustitución atómica para reducir el riesgo de perder datos.
