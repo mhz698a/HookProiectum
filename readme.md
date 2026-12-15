@@ -76,6 +76,8 @@ hookproiectum/
 ├── services/
 │   ├── git_service.py          # Consultas y operaciones Git
 │   ├── github_cli_service.py   # Estado y autenticación de gh
+│   ├── pull_request_service.py # Operaciones de Pull Requests
+│   ├── pylance_service.py      # Control de Pylance
 │   └── vscode_service.py       # Localización de settings.json de VS Code
 └── ui/
     ├── main_window.py                  # Ventana principal
@@ -118,9 +120,9 @@ El ejecutor general de scripts se conserva como diálogo independiente en **Herr
 
 La gestión de Pull Requests se realiza desde la selección de la tabla:
 
-- **Obtener/Actualizar Pull Request:** lista los PR abiertos del repositorio, permite seleccionar uno y obtiene su rama mediante `gh pr checkout`. La operación se bloquea cuando existen cambios locales sin confirmar.
+- **Obtener/Actualizar Pull Request:** lista los PR abiertos del repositorio, permite seleccionar uno y obtiene su rama mediante `gh pr checkout`. Después descarga la referencia `refs/pull/{número}/head` y aplica únicamente un fast-forward. La operación se bloquea cuando existen cambios locales sin confirmar y no utiliza `--force`.
 - **Crear rama nueva y PR:** solicita rama, rama base, título y descripción. Si existen cambios locales, exige marcar expresamente la inclusión de todos ellos mediante `git add --all` y proporcionar un mensaje de commit. Después publica la rama y crea el PR.
-- **Fusionar Pull Request y volver a Main:** trabaja con el PR asociado al repositorio seleccionado, solicita confirmación, realiza el merge y actualiza la rama base con fast-forward. No ejecuta reset ni fuerza cambios locales.
+- **Fusionar Pull Request y volver a Main:** trabaja con el PR asociado al repositorio seleccionado, solicita confirmación, realiza el merge y actualiza la rama principal predeterminada con fast-forward. Los PR Draft se marcan como listos antes del merge. Si GitHub deja el PR pendiente en una merge queue o auto-merge, HookProiectum no lo marca como fusionado hasta que la API confirme ese estado. No ejecuta reset ni fuerza cambios locales.
 
 La asociación se guarda dentro del registro individual del repositorio en
 `repos_config.json`, bajo la propiedad opcional `pull_request`. Los registros
