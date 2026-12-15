@@ -102,3 +102,12 @@ La ventana principal se organiza en tres áreas:
 Las operaciones que se integrarán en etapas posteriores aparecen en la toolbar y permanecen deshabilitadas hasta que su servicio correspondiente esté conectado. Las acciones de Pull Request también dependerán de que exista un PR asociado al repositorio seleccionado.
 
 El ejecutor general de scripts se conserva como diálogo independiente en **Herramientas → Ejecutar script...**, utilizando la carpeta scripts/ y el repositorio seleccionado como directorio de trabajo.
+
+## Herramientas superiores
+
+- **GitHub CLI Status:** consulta la disponibilidad de `gh`, su versión, la autenticación activa y la cuenta cuando GitHub CLI la reporta.
+- **Activar/Desactivar Pylance en VS Code:** alterna el valor de `python.languageServer` entre `Default` y `None` en la configuración de usuario localizada por HookProiectum.
+- La localización de VS Code contempla perfiles estables, Insiders y portables. No utiliza rutas de usuario codificadas.
+- El editor de Pylance conserva el resto de `settings.json`, incluidos comentarios JSONC y el BOM UTF-8 cuando existe. La escritura se realiza mediante sustitución atómica.
+- Si el perfil identificado todavía no contiene `settings.json`, HookProiectum lo crea al aplicar el cambio.
+- La carga de repositorios valida la estructura de cada registro. La eliminación desde la interfaz solo elimina el registro local y nunca borra la carpeta del proyecto.
