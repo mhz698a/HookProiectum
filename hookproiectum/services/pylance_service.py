@@ -114,8 +114,10 @@ def _value_end(content: str, index: int) -> int:
     return cursor
 
 
-def _find_root_setting(content: str) -> tuple[tuple[int, int] | None, int, int, str | None, int]:
-    """Encuentra la propiedad de nivel raíz y la posición de cierre del objeto."""
+def _find_root_setting(content: str) -> tuple[
+    tuple[int, int] | None, int, int, str | None, int, int, bool
+]:
+    """Encuentra la propiedad y conserva el separador de la última propiedad raíz."""
     index = _skip_trivia(content, 0)
     if index >= len(content) or content[index] != "{":
         raise ValueError("El archivo settings.json no contiene un objeto JSONC raíz.")
@@ -124,13 +126,15 @@ def _find_root_setting(content: str) -> tuple[tuple[int, int] | None, int, int, 
     index += 1
     property_count = 0
     first_indent: str | None = None
+    last_value_end = index
+    last_has_comma = False
 
     while True:
         index = _skip_trivia(content, index)
         if index >= len(content):
             raise ValueError("El objeto raíz de settings.json no está cerrado.")
         if content[index] == "}":
-            return None, open_index, index, first_indent, property_count
+            return None, open_index, index, first_indent, property_count, last_value_end, last_has_comma
         if content[index] != '"':
             raise ValueError("Se encontró una propiedad inválida en settings.json.")
 
@@ -152,42 +156,54 @@ def _find_root_setting(content: str) -> tuple[tuple[int, int] | None, int, int, 
         property_count += 1
 
         if key == SETTING_NAME:
-            return (value_start, value_end), open_index, -1, first_indent, property_count
+            return (value_start, value_end), open_index, -1, first_indent, property_count, last_value_end, last_has_comma
 
+        last_value_end = value_end
         index = _skip_trivia(content, value_end)
-        if index < len(content) and content[index] == ",":
+        last_has_comma = index < len(content) and content[index] == ","
+        if last_has_comma:
             index += 1
             continue
         if index < len(content) and content[index] == "}":
-            return None, open_index, index, first_indent, property_count
+            return None, open_index, index, first_indent, property_count, last_value_end, last_has_comma
         raise ValueError("Se esperaba ',' o '}' en settings.json.")
 
 
-def _insert_setting(content: str, open_index: int, close_index: int,
-                    indentation: str | None, property_count: int) -> str:
+def _insert_setting(
+    content: str,
+    close_index: int,
+    indentation: str | None,
+    property_count: int,
+    last_value_end: int,
+    last_has_comma: bool,
+) -> str:
+    """Inserta la clave conservando comentarios y formato del objeto JSONC."""
     newline = "\r\n" if "\r\n" in content else "\n"
     indent = indentation if indentation is not None else "    "
     property_text = f'{json.dumps(SETTING_NAME)}: {json.dumps(VALUE_DISABLED)}'
 
-    if property_count == 0:
-        current_body = content[open_index + 1:close_index]
-        if current_body.strip():
-            # Conserva comentarios existentes y añade la propiedad antes de ellos.
-            insertion = newline + indent + property_text + newline + indent
-            return content[:open_index + 1] + insertion + content[open_index + 1:]
-        replacement = newline + indent + property_text + newline
-        return content[:open_index + 1] + replacement + content[close_index:]
+    if property_count:
+        # La coma se coloca inmediatamente después del último valor, antes de
+        # cualquier comentario final, para no dejarla dentro de un comentario.
+        if not last_has_comma:
+            content = content[:last_value_end] + "," + content[last_value_end:]
+            close_index += 1
 
     before_close = content[:close_index]
     trailing_match = re.search(r"\s*$", before_close)
     trailing = trailing_match.group(0) if trailing_match else ""
     body = before_close[:len(before_close) - len(trailing)] if trailing else before_close
-    separator = "" if body.rstrip().endswith(",") else ","
-    insertion = separator + newline + indent + property_text
+
+    if not property_count and body.rstrip().endswith("{"):
+        closing_indent = trailing[trailing.rfind("\n") + 1:] if "\n" in trailing else trailing
+        replacement = newline + indent + property_text + newline + closing_indent
+        return body + replacement + content[close_index:]
+
+    insertion = newline + indent + property_text
     return body + insertion + trailing + content[close_index:]
 
 
-def _atomic_write(path: Path, content: str) -> None:
+def _atomic_write(path: Path, content: str, *, has_bom: bool = False) -> None:
     """Guarda settings.json reemplazándolo atómicamente."""
     path.parent.mkdir(parents=True, exist_ok=True)
     original_mode = stat.S_IMODE(path.stat().st_mode) if path.exists() else None
@@ -204,7 +220,7 @@ def _atomic_write(path: Path, content: str) -> None:
             delete=False,
         ) as file:
             temporary_path = Path(file.name)
-            file.write(content)
+            file.write(("\ufeff" if has_bom else "") + content)
 
         if original_mode is not None:
             os.chmod(temporary_path, original_mode)
@@ -232,7 +248,7 @@ class PylanceService:
     def get_status(self) -> PylanceStatus:
         path = self._settings_path()
         content = path.read_text(encoding="utf-8-sig")
-        setting, _, _, _, _ = _find_root_setting(content)
+        setting, _, _, _, _, _, _ = _find_root_setting(content)
 
         if setting is None:
             value = VALUE_ENABLED
@@ -260,9 +276,15 @@ class PylanceService:
     def toggle(self) -> PylanceStatus:
         status = self.get_status()
         content = status.settings_path.read_text(encoding="utf-8-sig")
-        setting, open_index, close_index, indentation, property_count = (
-            _find_root_setting(content)
-        )
+        (
+            setting,
+            _,
+            close_index,
+            indentation,
+            property_count,
+            last_value_end,
+            last_has_comma,
+        ) = _find_root_setting(content)
         new_value = VALUE_DISABLED if status.enabled else VALUE_ENABLED
 
         if setting is not None:
@@ -271,15 +293,17 @@ class PylanceService:
         else:
             updated = _insert_setting(
                 content,
-                open_index,
                 close_index,
                 indentation,
                 property_count,
+                last_value_end,
+                last_has_comma,
             )
             # _insert_setting añade el valor desactivado; si el estado inicial
             # estaba activo por ausencia de clave, ese es el cambio solicitado.
             if new_value != VALUE_DISABLED:
                 raise ValueError("Estado de Pylance inconsistente al actualizar.")
 
-        _atomic_write(status.settings_path, updated)
+        has_bom = status.settings_path.read_bytes().startswith(b"\xef\xbb\xbf")
+        _atomic_write(status.settings_path, updated, has_bom=has_bom)
         return self.get_status()
