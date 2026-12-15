@@ -54,7 +54,7 @@ class TrayService:
 
     def open_window(self) -> None:
         """Restaura y activa la ventana principal."""
-        self.window.showNormal()
+        self.window.showMaximized()
         self.window.raise_()
         self.window.activateWindow()
 
