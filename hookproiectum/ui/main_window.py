@@ -20,6 +20,9 @@ from PyQt6.QtWidgets import (
 
 from hookproiectum.config.repository_store import RepositoryStore
 from hookproiectum.services.git_service import GitService
+from hookproiectum.services.github_cli_service import GitHubCLIService
+from hookproiectum.services.pylance_service import PylanceService
+from hookproiectum.services.vscode_service import VSCodeService
 from hookproiectum.ui.script_runner_dialog import ScriptRunnerDialog
 
 
@@ -39,6 +42,9 @@ class HookProiectumWindow(QMainWindow):
 
         self.repository_store = RepositoryStore()
         self.git_service = GitService()
+        self.github_cli_service = GitHubCLIService()
+        self.vscode_service = VSCodeService()
+        self.pylance_service = PylanceService(self.vscode_service)
         self.repositories: list[dict[str, Any]] = []
         self._action_implemented: dict[str, bool] = {}
         self._action_requires_pr: dict[str, bool] = {}
@@ -115,19 +121,21 @@ class HookProiectumWindow(QMainWindow):
         toolbar.addSeparator()
 
         self.github_status_action = QAction("GitHub CLI Status", self)
-        self.github_status_action.setEnabled(False)
         self.github_status_action.setToolTip(
-            "Consulta de instalación, versión y autenticación; se integra en la etapa 2."
+            "Consultar instalación, versión y cuenta autenticada de GitHub CLI."
+        )
+        self.github_status_action.triggered.connect(
+            lambda: self.show_github_cli_status()
         )
         toolbar.addAction(self.github_status_action)
 
         self.pylance_action = QAction(
             "Activar/Desactivar Pylance en VS Code", self
         )
-        self.pylance_action.setEnabled(False)
         self.pylance_action.setToolTip(
-            "Control de Pylance; se integra en la etapa 2."
+            "Cambiar el estado de Pylance en la configuración de usuario de VS Code."
         )
+        self.pylance_action.triggered.connect(lambda: self.toggle_pylance())
         toolbar.addAction(self.pylance_action)
 
     def _build_bottom_toolbar(self) -> None:
@@ -373,6 +381,66 @@ class HookProiectumWindow(QMainWindow):
             action.setEnabled(enabled)
 
         self.script_runner_action.setEnabled(repository_selected)
+
+
+    def show_github_cli_status(self) -> None:
+        """Presenta la instalación, versión y autenticación de GitHub CLI."""
+        try:
+            status = self.github_cli_service.get_status()
+        except (OSError, RuntimeError, ValueError) as error:
+            QMessageBox.critical(
+                self,
+                "GitHub CLI Status",
+                f"No se pudo consultar el estado de GitHub CLI.\\n\\n{error}",
+            )
+            return
+
+        lines = [
+            f"Instalada: {'Sí' if status.installed else 'No'}",
+            f"Versión: {status.version or 'No disponible'}",
+            f"Ejecutable: {status.executable or 'No encontrado'}",
+            f"Autenticación: {'Activa' if status.authenticated else 'No activa'}",
+            f"Cuenta: {status.account or 'No identificada'}",
+        ]
+        if status.details:
+            lines.extend(["", "Detalles:", status.details])
+
+        message = "\\n".join(lines)
+        if not status.installed or not status.authenticated:
+            QMessageBox.warning(self, "GitHub CLI Status", message)
+        else:
+            QMessageBox.information(self, "GitHub CLI Status", message)
+
+    def toggle_pylance(self) -> None:
+        """Alterna Pylance modificando únicamente python.languageServer."""
+        try:
+            previous = self.pylance_service.get_status()
+            current = self.pylance_service.toggle()
+        except FileNotFoundError as error:
+            QMessageBox.warning(self, "Pylance en VS Code", str(error))
+            return
+        except (OSError, RuntimeError, ValueError) as error:
+            QMessageBox.critical(
+                self,
+                "Pylance en VS Code",
+                f"No se pudo modificar settings.json.\\n\\n{error}",
+            )
+            return
+
+        previous_label = "Activado" if previous.enabled else "Desactivado"
+        current_label = "Activado" if current.enabled else "Desactivado"
+        self.pylance_action.setToolTip(
+            f"Estado actual de Pylance: {current_label}. Pulsa para cambiarlo."
+        )
+
+        QMessageBox.information(
+            self,
+            "Pylance en VS Code",
+            f"Estado anterior: {previous_label}\\n"
+            f"Estado actual: {current_label}\\n\\n"
+            f"Configuración modificada: {current.settings_path}\\n\\n"
+            "VS Code puede necesitar recargar su ventana para aplicar el cambio.",
+        )
 
     # ------------------------------------------------------------------
     # Herramientas auxiliares
