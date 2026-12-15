@@ -87,3 +87,15 @@ El almacenamiento mantiene el formato anterior de
 `%APPDATA%\HookProiectum\repos_config.json`, con los campos `nombre` y
 `ruta`. Las escrituras del archivo de configuración se realizan mediante un
 archivo temporal y sustitución atómica para reducir el riesgo de perder datos.
+
+## Interfaz principal
+
+La ventana principal se organiza en tres áreas:
+
+- **Toolbar superior:** agregar repositorios, eliminar el registro seleccionado, consultar el estado de GitHub CLI y activar/desactivar Pylance.
+- **Tabla central:** Nombre, Ruta, Rama y Pull Request. Las cuatro columnas distribuyen el ancho disponible por igual.
+- **Toolbar inferior:** acciones contextuales para Pull Requests, artefactos, Issues, explorador de archivos, vista de árbol e interfaces PyQt.
+
+Las operaciones que se integrarán en etapas posteriores aparecen en la toolbar y permanecen deshabilitadas hasta que su servicio correspondiente esté conectado. Las acciones de Pull Request también dependerán de que exista un PR asociado al repositorio seleccionado.
+
+El ejecutor general de scripts se conserva como diálogo independiente en **Herramientas → Ejecutar script...**, utilizando la carpeta scripts/ y el repositorio seleccionado como directorio de trabajo.
