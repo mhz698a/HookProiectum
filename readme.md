@@ -111,3 +111,20 @@ El ejecutor general de scripts se conserva como diálogo independiente en **Herr
 - El editor de Pylance conserva el resto de `settings.json`, incluidos comentarios JSONC y el BOM UTF-8 cuando existe. La escritura se realiza mediante sustitución atómica.
 - Si el perfil identificado todavía no contiene `settings.json`, HookProiectum lo crea al aplicar el cambio.
 - La carga de repositorios valida la estructura de cada registro. La eliminación desde la interfaz solo elimina el registro local y nunca borra la carpeta del proyecto.
+
+## Ramas y Pull Requests
+
+La gestión de Pull Requests se realiza desde la selección de la tabla:
+
+- **Obtener/Actualizar Pull Request:** lista los PR abiertos del repositorio, permite seleccionar uno y obtiene su rama mediante `gh pr checkout`. La operación se bloquea cuando existen cambios locales sin confirmar.
+- **Crear rama nueva y PR:** solicita rama, rama base, título y descripción. Si existen cambios locales, exige marcar expresamente la inclusión de todos ellos mediante `git add --all` y proporcionar un mensaje de commit. Después publica la rama y crea el PR.
+- **Fusionar Pull Request y volver a Main:** trabaja con el PR asociado al repositorio seleccionado, solicita confirmación, realiza el merge y actualiza la rama base con fast-forward. No ejecuta reset ni fuerza cambios locales.
+
+La asociación se guarda dentro del registro individual del repositorio en
+`repos_config.json`, bajo la propiedad opcional `pull_request`. Los registros
+anteriores que solo contienen `nombre` y `ruta` siguen siendo válidos. El PR
+asociado a un repositorio no se comparte con otros repositorios.
+
+Los scripts auxiliares de PR ya no utilizan `.current_pr.tmp`. Cuando se
+ejecutan independientemente, los scripts que necesitan un número de PR lo
+reciben como argumento o lo solicitan explícitamente.
