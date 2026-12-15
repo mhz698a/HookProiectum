@@ -308,6 +308,9 @@ class PylanceService:
             if new_value != VALUE_DISABLED:
                 raise ValueError("Estado de Pylance inconsistente al actualizar.")
 
-        has_bom = status.settings_path.read_bytes().startswith(b"\xef\xbb\xbf")
+        has_bom = (
+            status.settings_path.is_file()
+            and status.settings_path.read_bytes().startswith(b"\xef\xbb\xbf")
+        )
         _atomic_write(status.settings_path, updated, has_bom=has_bom)
         return self.get_status()
