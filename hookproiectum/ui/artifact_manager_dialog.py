@@ -277,14 +277,6 @@ class ArtifactManagerDialog(QDialog):
                 "Agrega al menos un archivo antes de publicar el Release.",
             )
             return
-        if self.draft_checkbox.isChecked() and self.prerelease_checkbox.isChecked():
-            QMessageBox.warning(
-                self,
-                "Opciones incompatibles",
-                "Selecciona borrador o prerelease, no ambos.",
-            )
-            return
-
         answer = QMessageBox.question(
             self,
             "Confirmar publicación",
