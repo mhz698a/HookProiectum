@@ -38,13 +38,10 @@ echo Se fusionara el PR #%PR_NUMBER% hacia "%BASE_BRANCH%".
 set /p "CONFIRM=Continuar? (S/N): "
 if /i not "%CONFIRM%"=="S" exit /b 0
 
-git status --porcelain
-if not errorlevel 1 (
-    for /f "delims=" %%s in ('git status --porcelain') do (
-        echo [ERROR] Hay cambios locales. Guarda o confirma los cambios antes de fusionar.
-        pause
-        exit /b 1
-    )
+for /f "delims=" %%s in ('git status --porcelain --untracked-files=all') do (
+    echo [ERROR] Hay cambios locales. Guarda o confirma los cambios antes de fusionar.
+    pause
+    exit /b 1
 )
 
 gh pr merge "%PR_NUMBER%" --merge --delete-branch
