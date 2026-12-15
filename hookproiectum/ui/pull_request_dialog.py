@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
@@ -34,7 +35,7 @@ class PullRequestDialog(QDialog):
                 f"{pull_request.head_branch}  →  {pull_request.base_branch}{draft_label}"
             )
             item = QListWidgetItem(label)
-            item.setData(256, pull_request)
+            item.setData(Qt.ItemDataRole.UserRole, pull_request)
             item.setToolTip(pull_request.url)
             self.list_widget.addItem(item)
 
@@ -64,5 +65,5 @@ class PullRequestDialog(QDialog):
         item = self.list_widget.currentItem()
         if item is None:
             return
-        self.selected_pull_request = item.data(256)
+        self.selected_pull_request = item.data(Qt.ItemDataRole.UserRole)
         self.accept()
