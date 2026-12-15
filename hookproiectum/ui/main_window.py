@@ -22,10 +22,7 @@ from PyQt6.QtWidgets import (
 from hookproiectum.config.repository_store import RepositoryStore
 from hookproiectum.services.git_service import GitService
 from hookproiectum.services.github_cli_service import GitHubCLIService
-from hookproiectum.services.pull_request_service import (
-    PullRequestInfo,
-    PullRequestService,
-)
+from hookproiectum.services.pull_request_service import PullRequestService
 from hookproiectum.services.pylance_service import PylanceService
 from hookproiectum.services.vscode_service import VSCodeService
 from hookproiectum.ui.create_branch_pr_dialog import CreateBranchPullRequestDialog
