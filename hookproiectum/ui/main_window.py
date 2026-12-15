@@ -391,7 +391,7 @@ class HookProiectumWindow(QMainWindow):
             QMessageBox.critical(
                 self,
                 "GitHub CLI Status",
-                f"No se pudo consultar el estado de GitHub CLI.\\n\\n{error}",
+                f"No se pudo consultar el estado de GitHub CLI.\n\n{error}",
             )
             return
 
@@ -405,7 +405,7 @@ class HookProiectumWindow(QMainWindow):
         if status.details:
             lines.extend(["", "Detalles:", status.details])
 
-        message = "\\n".join(lines)
+        message = "\n".join(lines)
         if not status.installed or not status.authenticated:
             QMessageBox.warning(self, "GitHub CLI Status", message)
         else:
@@ -423,7 +423,7 @@ class HookProiectumWindow(QMainWindow):
             QMessageBox.critical(
                 self,
                 "Pylance en VS Code",
-                f"No se pudo modificar settings.json.\\n\\n{error}",
+                f"No se pudo modificar settings.json.\n\n{error}",
             )
             return
 
@@ -436,9 +436,9 @@ class HookProiectumWindow(QMainWindow):
         QMessageBox.information(
             self,
             "Pylance en VS Code",
-            f"Estado anterior: {previous_label}\\n"
-            f"Estado actual: {current_label}\\n\\n"
-            f"Configuración modificada: {current.settings_path}\\n\\n"
+            f"Estado anterior: {previous_label}\n"
+            f"Estado actual: {current_label}\n\n"
+            f"Configuración modificada: {current.settings_path}\n\n"
             "VS Code puede necesitar recargar su ventana para aplicar el cambio.",
         )
 
