@@ -11,6 +11,7 @@ from PyQt6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
     QFileDialog,
+    QHeaderView,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -76,7 +77,7 @@ class ArtifactDownloadDialog(QDialog):
             ["Artefacto", "Tamaño", "Creado", "Expira", "Estado"]
         )
         self.artifacts_table.horizontalHeader().setSectionResizeMode(
-            self.artifacts_table.horizontalHeader().ResizeMode.Stretch
+            QHeaderView.ResizeMode.Stretch
         )
         self.artifacts_table.verticalHeader().setVisible(False)
         self.artifacts_table.setSelectionBehavior(
@@ -105,15 +106,18 @@ class ArtifactDownloadDialog(QDialog):
         self.status_label.setWordWrap(True)
         layout.addWidget(self.status_label)
 
-        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        buttons = QDialogButtonBox()
         self.download_button = buttons.addButton(
             "Descargar seleccionado",
             QDialogButtonBox.ButtonRole.ActionRole,
         )
         self.download_button.setEnabled(False)
         self.download_button.clicked.connect(self._download_selected)
-        buttons.rejected.connect(self.reject)
-        buttons.button(QDialogButtonBox.StandardButton.Close).clicked.connect(self.accept)
+        close_button = buttons.addButton(
+            "Cerrar",
+            QDialogButtonBox.ButtonRole.RejectRole,
+        )
+        close_button.clicked.connect(self.reject)
         layout.addWidget(buttons)
 
         self._load_runs()
