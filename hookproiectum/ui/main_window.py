@@ -21,8 +21,14 @@ from PyQt6.QtWidgets import (
 from hookproiectum.config.repository_store import RepositoryStore
 from hookproiectum.services.git_service import GitService
 from hookproiectum.services.github_cli_service import GitHubCLIService
+from hookproiectum.services.pull_request_service import (
+    PullRequestInfo,
+    PullRequestService,
+)
 from hookproiectum.services.pylance_service import PylanceService
 from hookproiectum.services.vscode_service import VSCodeService
+from hookproiectum.ui.create_branch_pr_dialog import CreateBranchPullRequestDialog
+from hookproiectum.ui.pull_request_dialog import PullRequestDialog
 from hookproiectum.ui.script_runner_dialog import ScriptRunnerDialog
 
 
@@ -43,6 +49,7 @@ class HookProiectumWindow(QMainWindow):
         self.repository_store = RepositoryStore()
         self.git_service = GitService()
         self.github_cli_service = GitHubCLIService()
+        self.pull_request_service = PullRequestService()
         self.vscode_service = VSCodeService()
         self.pylance_service = PylanceService(self.vscode_service)
         self.repositories: list[dict[str, Any]] = []
@@ -124,9 +131,7 @@ class HookProiectumWindow(QMainWindow):
         self.github_status_action.setToolTip(
             "Consultar instalación, versión y cuenta autenticada de GitHub CLI."
         )
-        self.github_status_action.triggered.connect(
-            lambda: self.show_github_cli_status()
-        )
+        self.github_status_action.triggered.connect(self.show_github_cli_status)
         toolbar.addAction(self.github_status_action)
 
         self.pylance_action = QAction(
@@ -135,7 +140,7 @@ class HookProiectumWindow(QMainWindow):
         self.pylance_action.setToolTip(
             "Cambiar el estado de Pylance en la configuración de usuario de VS Code."
         )
-        self.pylance_action.triggered.connect(lambda: self.toggle_pylance())
+        self.pylance_action.triggered.connect(self.toggle_pylance)
         toolbar.addAction(self.pylance_action)
 
     def _build_bottom_toolbar(self) -> None:
@@ -150,67 +155,80 @@ class HookProiectumWindow(QMainWindow):
             (
                 "get_refresh_pr",
                 "Obtener/Actualizar Pull Request",
-                "Obtener un Pull Request o actualizar la rama local.",
-                True,
+                "Seleccionar un PR abierto y obtener su rama local.",
+                False,
+                self.get_refresh_pull_request,
             ),
             (
                 "create_branch_pr",
                 "Crear rama nueva y PR",
-                "Crear una rama, registrar los cambios y abrir un Pull Request.",
+                "Crear una rama, publicar sus cambios y abrir un Pull Request.",
                 False,
+                self.create_branch_and_pull_request,
             ),
             (
                 "merge_pr",
                 "Fusionar Pull Request y volver a Main",
-                "Fusionar el Pull Request y actualizar la rama Main local.",
+                "Fusionar el PR asociado y actualizar la rama base local.",
                 True,
+                self.merge_selected_pull_request,
             ),
             (
                 "download_artifacts",
                 "Descargar artefactos",
                 "Consultar y descargar artefactos de GitHub Actions.",
                 False,
+                None,
             ),
             (
                 "manage_artifacts",
                 "Gestionar artefactos",
                 "Administrar artefactos locales y publicar Releases.",
                 False,
+                None,
             ),
             (
                 "create_issue",
                 "Crear Issue",
                 "Crear un Issue en el repositorio seleccionado.",
                 False,
+                None,
             ),
             (
                 "open_explorer",
                 "Abrir en el explorador",
                 "Abrir la carpeta del repositorio en el Explorador de Windows.",
                 False,
+                None,
             ),
             (
                 "tree_view",
                 "Obtener vista de árbol",
                 "Mostrar el árbol de directorios y los conteos de archivos.",
                 False,
+                None,
             ),
             (
                 "pyqt_interfaces",
                 "Obtener interfaces de PyQt",
                 "Localizar y visualizar interfaces PyQt del repositorio.",
                 False,
+                None,
             ),
         ]
 
         self.repository_actions: dict[str, QAction] = {}
-        for key, label, tooltip, requires_pr in action_definitions:
+        for key, label, tooltip, requires_pr, callback in action_definitions:
             action = QAction(label, self)
-            action.setToolTip(f"{tooltip} {self.PENDING_TOOLTIP}")
-            action.setEnabled(False)
+            if callback is None:
+                action.setToolTip(f"{tooltip} {self.PENDING_TOOLTIP}")
+                action.setEnabled(False)
+            else:
+                action.setToolTip(tooltip)
+                action.triggered.connect(callback)
             toolbar.addAction(action)
             self.repository_actions[key] = action
-            self._action_implemented[key] = False
+            self._action_implemented[key] = callback is not None
             self._action_requires_pr[key] = requires_pr
 
     # ------------------------------------------------------------------
@@ -318,8 +336,17 @@ class HookProiectumWindow(QMainWindow):
             else:
                 branch = self.git_service.current_branch(path) or "No disponible"
 
-            # La identificación de PR se incorpora en la etapa 3.
-            pull_request = "—"
+            pr_data = repository.get("pull_request")
+            if isinstance(pr_data, dict) and pr_data.get("number"):
+                pr_number = pr_data.get("number")
+                pr_state = str(pr_data.get("state") or "OPEN").upper()
+                pull_request = f"#{pr_number}"
+                if pr_state == "MERGED":
+                    pull_request += " (merged)"
+                elif pr_state != "OPEN":
+                    pull_request += f" ({pr_state.lower()})"
+            else:
+                pull_request = "—"
 
             values = (name, path, branch, pull_request)
             table.insertRow(row)
@@ -329,6 +356,18 @@ class HookProiectumWindow(QMainWindow):
                     item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
                 if column == 1:
                     item.setToolTip(path)
+                elif column == 3 and isinstance(pr_data, dict):
+                    item.setToolTip(
+                        "\n".join(
+                            part
+                            for part in (
+                                str(pr_data.get("title") or ""),
+                                str(pr_data.get("url") or ""),
+                                str(pr_data.get("head_branch") or ""),
+                            )
+                            if part
+                        )
+                    )
                 item.setData(Qt.ItemDataRole.UserRole, path)
                 table.setItem(row, column, item)
 
@@ -358,15 +397,19 @@ class HookProiectumWindow(QMainWindow):
             return None
         return self.repositories[row]
 
-    def _selected_pull_request(self) -> str | None:
-        row = self._selected_row()
-        if row is None:
+    def _selected_pull_request(self) -> int | None:
+        repository = self._selected_repository()
+        if repository is None:
             return None
-        item = self.repository_table.item(row, 3)
-        if item is None:
+        pr_data = repository.get("pull_request")
+        if not isinstance(pr_data, dict):
             return None
-        value = item.text().strip()
-        return value if value and value != "—" else None
+        if str(pr_data.get("state") or "OPEN").upper() != "OPEN":
+            return None
+        try:
+            return int(pr_data["number"])
+        except (KeyError, TypeError, ValueError):
+            return None
 
     def _update_selection_actions(self) -> None:
         repository_selected = self._selected_repository() is not None
@@ -382,6 +425,288 @@ class HookProiectumWindow(QMainWindow):
 
         self.script_runner_action.setEnabled(repository_selected)
 
+    def _selected_repository_path(self) -> str | None:
+        repository = self._selected_repository()
+        if repository is None:
+            return None
+        path = os.path.normpath(str(repository.get("ruta", "")))
+        if not os.path.isdir(path):
+            QMessageBox.warning(
+                self,
+                "Repositorio no disponible",
+                f"La carpeta registrada ya no existe:\n{path}",
+            )
+            return None
+        if not self.git_service.is_repository(path):
+            QMessageBox.warning(
+                self,
+                "Repositorio Git no válido",
+                "La carpeta seleccionada no contiene un repositorio Git.",
+            )
+            return None
+        return path
+
+    def _show_operation_error(self, title: str, error: Exception) -> None:
+        QMessageBox.critical(self, title, str(error))
+
+    # ------------------------------------------------------------------
+    # Pull Requests
+    # ------------------------------------------------------------------
+
+    def get_refresh_pull_request(self) -> None:
+        """Lista PR abiertos, obtiene el seleccionado y lo asocia al repositorio."""
+        repository = self._selected_repository()
+        repository_path = self._selected_repository_path()
+        if repository is None or repository_path is None:
+            return
+
+        try:
+            if self.git_service.has_uncommitted_changes(repository_path):
+                QMessageBox.warning(
+                    self,
+                    "Cambios locales pendientes",
+                    "No se puede cambiar a la rama de un Pull Request mientras "
+                    "existan cambios locales sin confirmar. Guarda o confirma "
+                    "esos cambios antes de continuar.",
+                )
+                return
+
+            pull_requests = self.pull_request_service.list_open(repository_path)
+            if not pull_requests:
+                QMessageBox.information(
+                    self,
+                    "Pull Requests",
+                    "No hay Pull Requests abiertos en este repositorio.",
+                )
+                return
+
+            dialog = PullRequestDialog(pull_requests, self)
+            if dialog.exec() != dialog.DialogCode.Accepted:
+                return
+            selected = dialog.selected_pull_request
+            if selected is None:
+                return
+
+            current = self.pull_request_service.checkout(
+                repository_path,
+                selected.number,
+            )
+            repository["pull_request"] = current.to_dict()
+            if not self._save_repositories():
+                QMessageBox.warning(
+                    self,
+                    "Pull Request obtenido",
+                    f"El PR #{current.number} se obtuvo correctamente, "
+                    "pero no se pudo guardar su asociación en la configuración.",
+                )
+            self.refresh_table(select_path=repository_path)
+            QMessageBox.information(
+                self,
+                "Pull Request obtenido",
+                f"Pull Request #{current.number} obtenido correctamente.\n\n"
+                f"Rama local: {current.head_branch}\n"
+                f"Título: {current.title}",
+            )
+        except (OSError, RuntimeError, ValueError, FileNotFoundError) as error:
+            self._show_operation_error("Obtener Pull Request", error)
+
+    def create_branch_and_pull_request(self) -> None:
+        """Crea una rama, publica los cambios explícitamente seleccionados y el PR."""
+        repository = self._selected_repository()
+        repository_path = self._selected_repository_path()
+        if repository is None or repository_path is None:
+            return
+
+        try:
+            status_text = self.git_service.status_porcelain(repository_path)
+            has_changes = bool(status_text.strip())
+            base_branch = self.pull_request_service.default_branch(repository_path)
+        except (OSError, RuntimeError, ValueError, FileNotFoundError) as error:
+            self._show_operation_error("Crear rama y Pull Request", error)
+            return
+
+        if has_changes:
+            change_lines = status_text.splitlines()
+            summary = (
+                f"Git detectó {len(change_lines)} entrada(s) con cambios locales. "
+                "Se incluirán únicamente si se marca la casilla."
+            )
+        else:
+            summary = ""
+
+        dialog = CreateBranchPullRequestDialog(
+            base_branch=base_branch,
+            has_local_changes=has_changes,
+            change_summary=summary,
+            parent=self,
+        )
+        if dialog.exec() != dialog.DialogCode.Accepted:
+            return
+
+        try:
+            self.git_service.validate_branch_name(
+                repository_path,
+                dialog.branch_name,
+            )
+            if self.git_service.branch_exists(repository_path, dialog.branch_name):
+                raise ValueError(
+                    f"La rama local '{dialog.branch_name}' ya existe."
+                )
+
+            created_branch = self.git_service.create_branch(
+                repository_path,
+                dialog.branch_name,
+            )
+            if not created_branch.ok:
+                raise RuntimeError(
+                    self.git_service._error_text(
+                        "No se pudo crear la rama local.",
+                        created_branch,
+                    )
+                )
+
+            if has_changes:
+                staged = self.git_service.stage_all(repository_path)
+                if not staged.ok:
+                    raise RuntimeError(
+                        self.git_service._error_text(
+                            "La rama se creó, pero no se pudieron preparar los cambios.",
+                            staged,
+                        )
+                    )
+
+                committed = self.git_service.commit(
+                    repository_path,
+                    dialog.commit_message,
+                )
+                if not committed.ok:
+                    raise RuntimeError(
+                        self.git_service._error_text(
+                            "La rama se creó, pero no se pudo crear el commit.",
+                            committed,
+                        )
+                    )
+
+            pushed = self.git_service.push_upstream(
+                repository_path,
+                dialog.branch_name,
+            )
+            if not pushed.ok:
+                raise RuntimeError(
+                    self.git_service._error_text(
+                        "La rama se creó localmente, pero no se pudo publicar en origin.",
+                        pushed,
+                    )
+                )
+
+            pull_request = self.pull_request_service.create(
+                repository_path,
+                branch=dialog.branch_name,
+                base_branch=dialog.base_branch,
+                title=dialog.pull_request_title,
+                body=dialog.pull_request_body,
+            )
+        except (OSError, RuntimeError, ValueError, FileNotFoundError) as error:
+            self.refresh_table(select_path=repository_path)
+            self._show_operation_error("Crear rama y Pull Request", error)
+            return
+
+        repository["pull_request"] = pull_request.to_dict()
+        if not self._save_repositories():
+            QMessageBox.warning(
+                self,
+                "Pull Request creado",
+                f"El PR #{pull_request.number} se creó, pero no se pudo guardar "
+                "su asociación en la configuración local.",
+            )
+
+        self.refresh_table(select_path=repository_path)
+        QMessageBox.information(
+            self,
+            "Pull Request creado",
+            f"Rama: {pull_request.head_branch}\n"
+            f"Pull Request: #{pull_request.number}\n"
+            f"Título: {pull_request.title}\n\n"
+            f"{pull_request.url}",
+        )
+
+    def merge_selected_pull_request(self) -> None:
+        """Fusiona el PR asociado y actualiza la rama base local por fast-forward."""
+        repository = self._selected_repository()
+        repository_path = self._selected_repository_path()
+        number = self._selected_pull_request()
+        if repository is None or repository_path is None or number is None:
+            return
+
+        try:
+            if self.git_service.has_uncommitted_changes(repository_path):
+                QMessageBox.warning(
+                    self,
+                    "Cambios locales pendientes",
+                    "No se puede regresar a la rama base mientras existan "
+                    "cambios locales sin confirmar. Guarda o confirma esos "
+                    "cambios antes de fusionar.",
+                )
+                return
+            pull_request = self.pull_request_service.get(repository_path, number)
+        except (OSError, RuntimeError, ValueError, FileNotFoundError) as error:
+            self._show_operation_error("Fusionar Pull Request", error)
+            return
+
+        answer = QMessageBox.question(
+            self,
+            "Fusionar Pull Request",
+            f"¿Fusionar el Pull Request #{number}?\n\n"
+            f"{pull_request.title}\n"
+            f"{pull_request.head_branch} → {pull_request.base_branch}\n\n"
+            "Después se cambiará a la rama base y se actualizará mediante "
+            "fast-forward. La rama remota se eliminará si GitHub acepta la opción.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+
+        try:
+            merged_pr = self.pull_request_service.merge(repository_path, number)
+        except (OSError, RuntimeError, ValueError, FileNotFoundError) as error:
+            self._show_operation_error("Fusionar Pull Request", error)
+            return
+
+        results = self.git_service.return_to_base_branch(
+            repository_path,
+            merged_pr.base_branch,
+        )
+        failed_result = next((result for result in results if not result.ok), None)
+
+        repository["pull_request"] = {
+            **merged_pr.to_dict(),
+            "state": "MERGED",
+        }
+        self._save_repositories()
+        self.refresh_table(select_path=repository_path)
+
+        if failed_result is not None:
+            detail = failed_result.stderr.strip() or failed_result.stdout.strip()
+            QMessageBox.warning(
+                self,
+                "Pull Request fusionado",
+                f"El PR #{number} fue fusionado en GitHub, pero no se pudo "
+                f"completar el regreso a '{merged_pr.base_branch}'.\n\n"
+                f"{detail}\n\nLa asociación del PR quedó marcada como fusionada.",
+            )
+            return
+
+        QMessageBox.information(
+            self,
+            "Pull Request fusionado",
+            f"Pull Request #{number} fusionado correctamente.\n\n"
+            f"Rama local actualizada: {merged_pr.base_branch}",
+        )
+
+    # ------------------------------------------------------------------
+    # Herramientas superiores
+    # ------------------------------------------------------------------
 
     def show_github_cli_status(self) -> None:
         """Presenta la instalación, versión y autenticación de GitHub CLI."""
