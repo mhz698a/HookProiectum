@@ -775,7 +775,7 @@ class HookProiectumWindow(QMainWindow):
     # ------------------------------------------------------------------
 
     def get_refresh_pull_request(self) -> None:
-        """Lista PR abiertos, obtiene el seleccionado y lo asocia al repositorio."""
+        """Obtiene un PR nuevo o refresca directamente el PR ya asociado."""
         repository = self._selected_repository()
         repository_path = self._selected_repository_path()
         if repository is None or repository_path is None:
@@ -803,7 +803,11 @@ class HookProiectumWindow(QMainWindow):
                 if selected.state != "OPEN":
                     repository.pop("pull_request", None)
                     self._save_repositories()
-                    self.refresh_table(select_path=repository_path)
+                    self._pr_detection_in_progress = True
+                    try:
+                        self.refresh_table(select_path=repository_path)
+                    finally:
+                        self._pr_detection_in_progress = False
                     selected = None
 
             if selected is None:
@@ -835,7 +839,11 @@ class HookProiectumWindow(QMainWindow):
                     f"Se abrió la terminal para el PR #{selected.number}, "
                     "pero no se pudo guardar su asociación local.",
                 )
-            self.refresh_table(select_path=repository_path)
+            self._pr_detection_in_progress = True
+            try:
+                self.refresh_table(select_path=repository_path)
+            finally:
+                self._pr_detection_in_progress = False
 
             QMessageBox.information(
                 self,
