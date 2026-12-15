@@ -21,6 +21,7 @@ class PullRequestInfo:
     is_draft: bool = False
     updated_at: str = ""
     merged_at: str = ""
+    head_sha: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -30,7 +31,7 @@ class PullRequestService:
     """Lista, consulta, obtiene, crea y fusiona Pull Requests de un repositorio."""
 
     PR_FIELDS = (
-        "number,title,headRefName,baseRefName,url,state,isDraft,updatedAt,mergedAt"
+        "number,title,headRefName,headRefOid,baseRefName,url,state,isDraft,updatedAt,mergedAt"
     )
 
     def __init__(self, executable: str | None = None) -> None:
@@ -83,6 +84,7 @@ class PullRequestService:
                 is_draft=bool(payload.get("isDraft", False)),
                 updated_at=str(payload.get("updatedAt") or ""),
                 merged_at=str(payload.get("mergedAt") or ""),
+                head_sha=str(payload.get("headRefOid") or ""),
             )
         except (KeyError, TypeError, ValueError) as error:
             raise ValueError("GitHub CLI devolvió información incompleta del Pull Request.") from error
