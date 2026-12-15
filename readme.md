@@ -54,7 +54,7 @@ Este programa esta desarrollado con Python, PyQt6 y GitHub CLI (`gh`).
    python app.py
    ```
 
-2. HookProiectum inicia minimizado y presenta su icono en la bandeja del sistema.
+2. HookProiectum inicia oculto y presenta su icono en la bandeja del sistema. No muestra ni minimiza la ventana durante el inicio.
 3. Usa **Abrir ventana** en el menú de bandeja para mostrar la interfaz.
 4. Pulsa **Agregar Repositorio** y selecciona una carpeta local; después selecciona el repositorio en la tabla.
 5. Ejecuta scripts auxiliares desde **Ejecutar script** en la toolbar inferior.
@@ -194,9 +194,9 @@ Los scripts independientes también usan los nuevos criterios: `git-get_artifact
 
 ## Servicio residente y bandeja del sistema
 
-- Al iniciar, HookProiectum muestra la ventana minimizada y crea un icono en el área de notificación de Windows.
-- El menú del icono contiene **Abrir ventana**, **Reiniciar** y **Cerrar**. El doble clic sobre el icono abre la ventana.
-- Cerrar la ventana con el botón X la oculta sin terminar el proceso. La aplicación permanece disponible desde la bandeja.
+- Al iniciar, HookProiectum permanece oculto y crea un icono en el área de notificación de Windows. No muestra la ventana ni siquiera de forma minimizada.
+- El menú del icono contiene **Abrir ventana**, **Reiniciar** y **Cerrar**. El doble clic sobre el icono abre la ventana maximizada.
+- La ventana no se muestra al iniciar. Se presenta maximizada al elegir Abrir ventana o hacer doble clic en el icono. Cerrar la ventana con el botón X la oculta sin terminar el proceso; la aplicación permanece disponible desde la bandeja.
 - **Reiniciar** inicia una instancia nueva con el mismo intérprete y argumentos de ejecución y después cierra la instancia actual.
 - **Cerrar** oculta el icono y termina la aplicación.
 - Si Windows no ofrece un área de notificación disponible, HookProiectum abre la ventana maximizada y permite cerrarla normalmente.

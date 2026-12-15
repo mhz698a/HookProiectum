@@ -18,10 +18,10 @@ def main() -> int:
     # Sin bandeja del sistema, la ventana permanece visible y puede cerrarse normalmente.
     application.setQuitOnLastWindowClosed(not tray_service.available)
 
-    if tray_service.available:
-        window.showMinimized()
-    else:
+    if not tray_service.available:
         window.showMaximized()
+    # Con bandeja disponible, la ventana nunca se muestra durante el inicio.
+    # Solo TrayService.open_window() la presenta, ya maximizada.
 
     return application.exec()
 
