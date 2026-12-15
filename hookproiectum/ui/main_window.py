@@ -344,6 +344,8 @@ class HookProiectumWindow(QMainWindow):
                 pull_request = f"#{pr_number}"
                 if pr_state == "MERGED":
                     pull_request += " (merged)"
+                elif pr_state == "MERGE_PENDING":
+                    pull_request += " (pending)"
                 elif pr_state != "OPEN":
                     pull_request += f" ({pr_state.lower()})"
             else:
@@ -645,7 +647,7 @@ class HookProiectumWindow(QMainWindow):
         )
 
     def merge_selected_pull_request(self) -> None:
-        """Fusiona el PR asociado y actualiza la rama base local por fast-forward."""
+        """Fusiona el PR asociado y regresa a la rama principal del repositorio."""
         repository = self._selected_repository()
         repository_path = self._selected_repository_path()
         number = self._selected_pull_request()
@@ -657,24 +659,32 @@ class HookProiectumWindow(QMainWindow):
                 QMessageBox.warning(
                     self,
                     "Cambios locales pendientes",
-                    "No se puede regresar a la rama base mientras existan "
+                    "No se puede regresar a la rama principal mientras existan "
                     "cambios locales sin confirmar. Guarda o confirma esos "
                     "cambios antes de fusionar.",
                 )
                 return
             pull_request = self.pull_request_service.get(repository_path, number)
+            default_branch = self.pull_request_service.default_branch(repository_path)
         except (OSError, RuntimeError, ValueError, FileNotFoundError) as error:
             self._show_operation_error("Fusionar Pull Request", error)
             return
 
+        draft_notice = (
+            "El PR es Draft y se marcará como listo para revisión antes del merge.\n\n"
+            if pull_request.is_draft
+            else ""
+        )
         answer = QMessageBox.question(
             self,
             "Fusionar Pull Request",
             f"¿Fusionar el Pull Request #{number}?\n\n"
             f"{pull_request.title}\n"
             f"{pull_request.head_branch} → {pull_request.base_branch}\n\n"
-            "Después se cambiará a la rama base y se actualizará mediante "
-            "fast-forward. La rama remota se eliminará si GitHub acepta la opción.",
+            f"{draft_notice}"
+            f"Después se regresará a la rama principal '{default_branch}' y se "
+            "actualizará mediante fast-forward. GitHub recibirá la solicitud "
+            "de eliminar la rama local y remota.",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
@@ -689,25 +699,40 @@ class HookProiectumWindow(QMainWindow):
 
         results = self.git_service.return_to_base_branch(
             repository_path,
-            merged_pr.base_branch,
+            default_branch,
         )
         failed_result = next((result for result in results if not result.ok), None)
 
+        confirmed_merged = merged_pr.state == "MERGED" or bool(merged_pr.merged_at)
+        stored_state = "MERGED" if confirmed_merged else "MERGE_PENDING"
         repository["pull_request"] = {
             **merged_pr.to_dict(),
-            "state": "MERGED",
+            "state": stored_state,
         }
         self._save_repositories()
         self.refresh_table(select_path=repository_path)
 
         if failed_result is not None:
             detail = failed_result.stderr.strip() or failed_result.stdout.strip()
+            status_text = "fusionado" if confirmed_merged else "aceptado por GitHub"
             QMessageBox.warning(
                 self,
-                "Pull Request fusionado",
-                f"El PR #{number} fue fusionado en GitHub, pero no se pudo "
-                f"completar el regreso a '{merged_pr.base_branch}'.\n\n"
-                f"{detail}\n\nLa asociación del PR quedó marcada como fusionada.",
+                "Pull Request procesado",
+                f"El PR #{number} fue {status_text}, pero no se pudo "
+                f"completar el regreso a '{default_branch}'.\n\n"
+                f"{detail}\n\nLa asociación del PR quedó conservada.",
+            )
+            return
+
+        if not confirmed_merged:
+            QMessageBox.information(
+                self,
+                "Merge pendiente",
+                f"GitHub aceptó la operación del PR #{number}, pero todavía "
+                "aparece abierto. Puede estar esperando una merge queue o "
+                "la finalización de requisitos del repositorio. No se marcará "
+                "como fusionado hasta que GitHub confirme ese estado.\n\n"
+                f"Rama principal local actualizada: {default_branch}",
             )
             return
 
@@ -715,7 +740,7 @@ class HookProiectumWindow(QMainWindow):
             self,
             "Pull Request fusionado",
             f"Pull Request #{number} fusionado correctamente.\n\n"
-            f"Rama local actualizada: {merged_pr.base_branch}",
+            f"Rama principal local actualizada: {default_branch}",
         )
 
     # ------------------------------------------------------------------
