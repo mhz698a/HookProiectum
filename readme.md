@@ -109,9 +109,11 @@ La ventana principal se organiza en tres áreas:
 
 - **Toolbar superior:** agregar y eliminar repositorios, actualizar ramas y asociaciones de PR, consultar el estado de GitHub CLI y activar/desactivar Pylance.
 - **Tabla central:** Nombre, Ruta, Rama y Pull Request. Las cuatro columnas distribuyen el ancho disponible por igual; la selección utiliza un acento azul claro.
-- **Toolbar inferior:** acciones contextuales para Pull Requests, artefactos, Issues, explorador de archivos, vista de árbol, interfaces PyQt y **Ejecutar script**.
+- **Toolbar inferior:** comienza con **Commit y Push**, seguido de las acciones de Pull Requests, artefactos, Issues, explorador de archivos, vista de árbol, interfaces PyQt y **Ejecutar script**.
 
 Todas las acciones de la toolbar inferior están conectadas: Pull Requests, artefactos y Releases, Issues, explorador, vista de árbol e interfaces PyQt. La fusión de PR depende de que el repositorio seleccionado tenga un Pull Request abierto asociado.
+
+**Commit y Push** abre una consola CMD independiente en la carpeta del repositorio seleccionado. Solicita el mensaje del commit, prepara los cambios, ejecuta el commit y después el push a `origin`; informa el resultado y mantiene la consola abierta. Si falla el commit, no intenta el push, y solo muestra éxito cuando ambas operaciones terminan correctamente.
 
 El ejecutor general de scripts se abre desde **Ejecutar script** en la toolbar inferior, utilizando la carpeta scripts/ y el repositorio seleccionado como directorio de trabajo. La barra de menús de la ventana principal fue eliminada.
 

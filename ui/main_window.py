@@ -195,6 +195,13 @@ class HookProiectumWindow(QMainWindow):
 
         action_definitions = [
             (
+                "commit_push",
+                "Commit y Push",
+                "Preparar los cambios, crear el commit y enviarlo a origin en una consola CMD visible.",
+                False,
+                self.commit_and_push,
+            ),
+            (
                 "get_refresh_pr",
                 "Obtener Pull Request",
                 "Seleccionar un PR abierto y obtener su rama local.",
@@ -800,6 +807,17 @@ class HookProiectumWindow(QMainWindow):
     # ------------------------------------------------------------------
     # Issues y herramientas de repositorio
     # ------------------------------------------------------------------
+
+    def commit_and_push(self) -> None:
+        """Abre CMD para confirmar y publicar los cambios del repositorio seleccionado."""
+        repository_path = self._selected_repository_path()
+        if repository_path is None:
+            return
+
+        try:
+            self.git_service.open_commit_push_terminal(repository_path)
+        except (OSError, RuntimeError, ValueError, FileNotFoundError) as error:
+            self._show_operation_error("Commit y Push", error)
 
     def create_issue(self) -> None:
         """Redacta y crea un Issue en el repositorio seleccionado."""

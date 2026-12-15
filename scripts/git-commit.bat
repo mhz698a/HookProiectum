@@ -1,69 +1,113 @@
 @echo off
-:: Configura la consola para que acepte acentos y caracteres especiales
+setlocal
 chcp 65001 > nul
-cls
+title HookProiectum - Commit y Push
 
-echo ====================================================
-echo      ASISTENTE DE GIT: COMMIT Y PUSH SEGURO
-echo ====================================================
+echo ============================================================
+echo                 HOOKPROIECTUM - COMMIT Y PUSH
+echo ============================================================
+echo.
+echo [+] Directorio de trabajo: %CD%
 
-:: 1. Detectar la rama actual dinámicamente
-for /f "tokens=*" %%i in ('git branch --show-current') do set RAMA_ACTUAL=%%i
-
-if "%RAMA_ACTUAL%"=="" (
-    echo [ERROR] No se pudo detectar ninguna rama de Git. 
-    echo ¿Estás seguro de que esta carpeta es un repositorio de Git?
-    echo [+] Ruta actual de trabajo: %CD%
-    echo La fecha actual es: %date% %time%
-    goto fin
+where git >nul 2>&1
+if errorlevel 1 (
+    echo [ERROR] Git no esta instalado o no se encuentra en PATH.
+    goto :failed
 )
 
+git rev-parse --is-inside-work-tree >nul 2>&1
+if errorlevel 1 (
+    echo [ERROR] El directorio actual no es un repositorio Git.
+    goto :failed
+)
 
-echo [+] Estás parado en la rama: [%RAMA_ACTUAL%]
-echo ----------------------------------------------------
+for /f "delims=" %%i in ('git branch --show-current 2^>nul') do set "RAMA_ACTUAL=%%i"
+if not defined RAMA_ACTUAL (
+    echo [ERROR] No se pudo detectar la rama actual. El repositorio puede estar en detached HEAD.
+    goto :failed
+)
 
-:: Verificar si es la rama main y si está protegida en GitHub
+echo [+] Rama actual: %RAMA_ACTUAL%
+echo.
+
+git remote get-url origin >nul 2>&1
+if errorlevel 1 (
+    echo [ERROR] No existe un remoto 'origin' configurado.
+    goto :failed
+)
+
 if /i "%RAMA_ACTUAL%"=="main" (
-    echo [+] Verificando protección de la rama 'main' en GitHub...
+    echo [+] Comprobando si 'main' esta protegida en GitHub...
     gh api repos/{owner}/{repo}/branches/main/protection --silent >nul 2>&1
     if not errorlevel 1 (
-        echo [ERROR] La rama 'main' está PROTEGIDA en GitHub.
-        echo Se prohíbe realizar commits o push directos en esta rama.
-        echo Por favor, cambia a otra rama antes de continuar.
-        goto fin
+        echo [ERROR] La rama 'main' esta protegida.
+        echo No se permite crear ni enviar commits directamente a esta rama.
+        goto :failed
     )
 )
 
-:: 2. Verificar si hay cambios para guardar
-git status --porcelain | findstr /R "^" > nul
+echo [+] Estado actual:
+git status --short --untracked-files=all
+echo.
+
+set "HAY_CAMBIOS="
+for /f "delims=" %%i in ('git status --porcelain --untracked-files=all 2^>nul') do set "HAY_CAMBIOS=1"
+if not defined HAY_CAMBIOS (
+    echo [INFO] No hay cambios nuevos para confirmar.
+    goto :failed
+)
+
+set "MENSAJE="
+echo Escribe el mensaje del commit y presiona ENTER:
+set /p "MENSAJE=> "
+if not defined MENSAJE (
+    echo [ERROR] El mensaje del commit no puede estar vacio.
+    goto :failed
+)
+
+echo.
+echo [1/3] Preparando todos los cambios...
+git add --all
 if errorlevel 1 (
-    echo [INFO] No hay cambios nuevos para guardar en esta rama.
-    goto fin
+    echo [ERROR] No se pudieron preparar los cambios.
+    goto :failed
 )
 
-:: 3. Pedir el mensaje del commit al usuario
-echo Escribe el mensaje para tu commit y presiona ENTER:
-set /p MENSAJE=^> 
-
-if "%MENSAJE%"=="" (
-    echo [ERROR] El mensaje del commit no puede estar vacío. Abortando.
-    goto fin
-)
-
-:: 4. Ejecutar el proceso de Git de forma segura
-echo ----------------------------------------------------
-echo [+] Preparando todos los archivos modificados...
-git add .
-
-echo [+] Creando el commit en [%RAMA_ACTUAL%]...
+echo.
+echo [2/3] Creando el commit...
 git commit -m "%MENSAJE%"
+if errorlevel 1 (
+    echo [ERROR] Git no pudo crear el commit. No se intentara el push.
+    goto :failed
+)
 
-echo [+] Subiendo cambios a GitHub en la rama [%RAMA_ACTUAL%]...
-git push origin %RAMA_ACTUAL%
+for /f "delims=" %%i in ('git rev-parse --short HEAD 2^>nul') do set "COMMIT_SHA=%%i"
+echo.
+echo [3/3] Enviando %RAMA_ACTUAL% a origin...
+git push --set-upstream origin "%RAMA_ACTUAL%"
+if errorlevel 1 (
+    echo [ERROR] El commit se creo (%COMMIT_SHA%), pero el push fallo.
+    echo Revisa la autenticacion, permisos y proteccion de la rama.
+    goto :failed
+)
 
-echo ----------------------------------------------------
-echo [ÉXITO] ¡Proceso completado! Tus cambios ya están en GitHub.
+echo.
+echo ============================================================
+echo [EXITO] COMMIT Y PUSH COMPLETADOS
+echo Rama: %RAMA_ACTUAL%
+echo Commit: %COMMIT_SHA%
+echo El commit se envio correctamente a origin.
+echo ============================================================
+goto :finish
 
-:fin
-echo ====================================================
+:failed
+set "EXIT_CODE=1"
+echo.
+echo [RESULTADO] Commit y Push no completados correctamente.
+
+:finish
+if not defined EXIT_CODE set "EXIT_CODE=0"
+echo.
+echo La consola CMD permanecera abierta para consultar el resultado.
 pause
+exit /b %EXIT_CODE%
