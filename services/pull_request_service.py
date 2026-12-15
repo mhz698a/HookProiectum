@@ -170,8 +170,7 @@ class PullRequestService:
                 ) from error
             if isinstance(payload, dict):
                 current_pull_request = self._from_payload(payload)
-                if current_pull_request.head_branch == branch_name:
-                    return current_pull_request
+                return current_pull_request
 
         result = self._gh(
             repository_path,
