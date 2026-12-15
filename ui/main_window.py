@@ -464,6 +464,7 @@ class HookProiectumWindow(QMainWindow):
                 snapshots
             )
         )
+        worker.setAutoDelete(False)
         worker.signals.finished.connect(self._on_repository_refresh_finished)
         worker.signals.failed.connect(self._on_repository_refresh_failed)
         self._repository_refresh_worker = worker
