@@ -776,9 +776,16 @@ class HookProiectumWindow(QMainWindow):
 
     def get_refresh_pull_request(self) -> None:
         """Obtiene un PR nuevo o refresca directamente el PR ya asociado."""
-        repository = self._selected_repository()
         repository_path = self._selected_repository_path()
-        if repository is None or repository_path is None:
+        if repository_path is None:
+            return
+
+        # Actualiza la asociación justo antes de decidir entre obtener o refrescar.
+        # Esto cubre cambios de rama realizados externamente en VS Code mientras
+        # la fila del repositorio ya permanecía seleccionada.
+        self._sync_selected_repository_pull_request()
+        repository = self._selected_repository()
+        if repository is None:
             return
 
         try:
