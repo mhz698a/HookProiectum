@@ -41,7 +41,7 @@ def main() -> int:
         type=Path,
         help="Archivos que se adjuntarán al Release.",
     )
-    args = parser.parse_args()
+    args = parser.parse_intermixed_args()
 
     repository_path = args.repository.expanduser().resolve()
     if not repository_path.is_dir():
