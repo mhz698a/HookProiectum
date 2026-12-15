@@ -247,7 +247,7 @@ class PylanceService:
 
     def get_status(self) -> PylanceStatus:
         path = self._settings_path()
-        content = path.read_text(encoding="utf-8-sig")
+        content = path.read_text(encoding="utf-8-sig") if path.is_file() else "{}"
         setting, _, _, _, _, _, _ = _find_root_setting(content)
 
         if setting is None:
@@ -275,7 +275,11 @@ class PylanceService:
 
     def toggle(self) -> PylanceStatus:
         status = self.get_status()
-        content = status.settings_path.read_text(encoding="utf-8-sig")
+        content = (
+            status.settings_path.read_text(encoding="utf-8-sig")
+            if status.settings_path.is_file()
+            else "{}"
+        )
         (
             setting,
             _,
