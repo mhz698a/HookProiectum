@@ -10,7 +10,7 @@ from hookproiectum.ui.main_window import HookProiectumWindow
 def main() -> int:
     application = QApplication(sys.argv)
     window = HookProiectumWindow()
-    window.show()
+    window.showMaximized()
     return application.exec()
 
 
