@@ -20,6 +20,7 @@ class PullRequestInfo:
     state: str
     is_draft: bool = False
     updated_at: str = ""
+    merged_at: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -29,7 +30,7 @@ class PullRequestService:
     """Lista, consulta, obtiene, crea y fusiona Pull Requests de un repositorio."""
 
     PR_FIELDS = (
-        "number,title,headRefName,baseRefName,url,state,isDraft,updatedAt"
+        "number,title,headRefName,baseRefName,url,state,isDraft,updatedAt,mergedAt"
     )
 
     def __init__(self, executable: str | None = None) -> None:
@@ -74,9 +75,14 @@ class PullRequestService:
                 head_branch=str(payload.get("headRefName") or ""),
                 base_branch=str(payload.get("baseRefName") or "main"),
                 url=str(payload.get("url") or ""),
-                state=str(payload.get("state") or "OPEN").upper(),
+                state=(
+                    "MERGED"
+                    if payload.get("mergedAt")
+                    else str(payload.get("state") or "OPEN").upper()
+                ),
                 is_draft=bool(payload.get("isDraft", False)),
                 updated_at=str(payload.get("updatedAt") or ""),
+                merged_at=str(payload.get("mergedAt") or ""),
             )
         except (KeyError, TypeError, ValueError) as error:
             raise ValueError("GitHub CLI devolvió información incompleta del Pull Request.") from error
@@ -195,13 +201,26 @@ class PullRequestService:
             raise RuntimeError(
                 f"El Pull Request #{number} ya no está abierto (estado: {before.state})."
             )
+        if before.is_draft:
+            ready_result = self._gh(
+                repository_path,
+                ["pr", "ready", str(number)],
+                timeout=60,
+            )
+            self._require_success(
+                f"No se pudo marcar como listo el Pull Request Draft #{number}.",
+                ready_result,
+            )
+
         result = self._gh(
             repository_path,
             ["pr", "merge", str(number), "--merge", "--delete-branch"],
             timeout=300,
         )
         self._require_success(f"No se pudo fusionar el Pull Request #{number}.", result)
-        return before
+        # Releer el estado evita presentar como fusionada una PR que GitHub
+        # haya enviado a una merge queue o a auto-merge.
+        return self.get(repository_path, number)
 
     def raw_command(
         self,
