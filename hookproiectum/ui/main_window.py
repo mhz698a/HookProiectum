@@ -9,6 +9,7 @@ from typing import Any
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QAction
 from PyQt6.QtWidgets import (
+    QDialog,
     QFileDialog,
     QHeaderView,
     QMainWindow,
@@ -481,7 +482,7 @@ class HookProiectumWindow(QMainWindow):
                 return
 
             dialog = PullRequestDialog(pull_requests, self)
-            if dialog.exec() != dialog.DialogCode.Accepted:
+            if dialog.exec() != QDialog.DialogCode.Accepted:
                 return
             selected = dialog.selected_pull_request
             if selected is None:
@@ -540,7 +541,7 @@ class HookProiectumWindow(QMainWindow):
             change_summary=summary,
             parent=self,
         )
-        if dialog.exec() != dialog.DialogCode.Accepted:
+        if dialog.exec() != QDialog.DialogCode.Accepted:
             return
 
         try:
