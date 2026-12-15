@@ -1,16 +1,28 @@
-"""Punto de entrada de HookProiectum."""
+"""Punto de entrada del servicio residente de HookProiectum."""
+
+from __future__ import annotations
 
 import sys
 
 from PyQt6.QtWidgets import QApplication
 
-from hookproiectum.ui.main_window import HookProiectumWindow
+from ui.main_window import HookProiectumWindow
+from ui.tray_service import TrayService
 
 
 def main() -> int:
     application = QApplication(sys.argv)
     window = HookProiectumWindow()
-    window.showMaximized()
+    tray_service = TrayService(window)
+
+    # Sin bandeja del sistema, la ventana permanece visible y puede cerrarse normalmente.
+    application.setQuitOnLastWindowClosed(not tray_service.available)
+
+    if tray_service.available:
+        window.showMinimized()
+    else:
+        window.showMaximized()
+
     return application.exec()
 
 

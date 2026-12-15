@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Sequence
 
-from hookproiectum.core.command_runner import CommandResult, run_command
+from core.command_runner import CommandResult, run_command
 
 
 @dataclass(frozen=True)

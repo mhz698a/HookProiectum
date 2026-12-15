@@ -19,23 +19,23 @@ from PyQt6.QtWidgets import (
     QToolBar,
 )
 
-from hookproiectum.config.repository_store import RepositoryStore
-from hookproiectum.services.artifact_service import ArtifactService
-from hookproiectum.services.git_service import GitService
-from hookproiectum.services.github_cli_service import GitHubCLIService
-from hookproiectum.services.issue_service import GitHubIssueService
-from hookproiectum.services.repository_tree_service import RepositoryTreeService
-from hookproiectum.services.pull_request_service import PullRequestService
-from hookproiectum.services.pylance_service import PylanceService
-from hookproiectum.services.vscode_service import VSCodeService
-from hookproiectum.ui.artifact_download_dialog import ArtifactDownloadDialog
-from hookproiectum.ui.artifact_manager_dialog import ArtifactManagerDialog
-from hookproiectum.ui.create_branch_pr_dialog import CreateBranchPullRequestDialog
-from hookproiectum.ui.create_issue_dialog import CreateIssueDialog
-from hookproiectum.ui.pull_request_dialog import PullRequestDialog
-from hookproiectum.ui.pyqt_interface_dialog import PyQtInterfaceDialog
-from hookproiectum.ui.repository_tree_dialog import RepositoryTreeDialog
-from hookproiectum.ui.script_runner_dialog import ScriptRunnerDialog
+from config.repository_store import RepositoryStore
+from services.artifact_service import ArtifactService
+from services.git_service import GitService
+from services.github_cli_service import GitHubCLIService
+from services.issue_service import GitHubIssueService
+from services.repository_tree_service import RepositoryTreeService
+from services.pull_request_service import PullRequestService
+from services.pylance_service import PylanceService
+from services.vscode_service import VSCodeService
+from ui.artifact_download_dialog import ArtifactDownloadDialog
+from ui.artifact_manager_dialog import ArtifactManagerDialog
+from ui.create_branch_pr_dialog import CreateBranchPullRequestDialog
+from ui.create_issue_dialog import CreateIssueDialog
+from ui.pull_request_dialog import PullRequestDialog
+from ui.pyqt_interface_dialog import PyQtInterfaceDialog
+from ui.repository_tree_dialog import RepositoryTreeDialog
+from ui.script_runner_dialog import ScriptRunnerDialog
 
 
 class HookProiectumWindow(QMainWindow):
@@ -51,6 +51,9 @@ class HookProiectumWindow(QMainWindow):
         self.setWindowTitle(self.WINDOW_TITLE)
         self.resize(*self.WINDOW_SIZE)
         self.setMinimumSize(*self.MINIMUM_SIZE)
+        self.menuBar().hide()
+        self._allow_close = False
+        self._tray_service = None
 
         self.repository_store = RepositoryStore()
         self.git_service = GitService()
@@ -66,24 +69,23 @@ class HookProiectumWindow(QMainWindow):
         self._action_requires_pr: dict[str, bool] = {}
 
         self._load_repositories()
-        self._build_menu()
         self._build_table()
         self._build_top_toolbar()
         self._build_bottom_toolbar()
         self.refresh_table()
 
+    def closeEvent(self, event) -> None:
+        """Oculta la ventana mientras HookProiectum siga residente en la bandeja."""
+        tray_service = self._tray_service
+        if tray_service is not None and tray_service.available and not self._allow_close:
+            event.ignore()
+            self.hide()
+            return
+        event.accept()
+
     # ------------------------------------------------------------------
     # Construcción de interfaz
     # ------------------------------------------------------------------
-
-    def _build_menu(self) -> None:
-        tools_menu = self.menuBar().addMenu("Herramientas")
-        self.script_runner_action = QAction("Ejecutar script...", self)
-        self.script_runner_action.setToolTip(
-            "Abrir el ejecutor independiente de scripts Python y Batch."
-        )
-        self.script_runner_action.triggered.connect(self.open_script_runner)
-        tools_menu.addAction(self.script_runner_action)
 
     def _build_table(self) -> None:
         self.repository_table = QTableWidget(0, 4, self)
@@ -223,6 +225,13 @@ class HookProiectumWindow(QMainWindow):
                 "Seleccionar un archivo Python y visualizar las capturas de sus clases QWidget/QDialog.",
                 False,
                 self.show_pyqt_interfaces,
+            ),
+            (
+                "run_script",
+                "Ejecutar script",
+                "Abrir el ejecutor independiente de scripts Python y Batch.",
+                False,
+                self.open_script_runner,
             ),
         ]
 
@@ -434,7 +443,6 @@ class HookProiectumWindow(QMainWindow):
                 enabled = enabled and pull_request_selected
             action.setEnabled(enabled)
 
-        self.script_runner_action.setEnabled(repository_selected)
 
     def _selected_repository_path(self) -> str | None:
         repository = self._selected_repository()

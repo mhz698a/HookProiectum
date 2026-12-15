@@ -14,7 +14,7 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
-from hookproiectum.services.vscode_service import VSCodeService
+from services.vscode_service import VSCodeService
 
 SETTING_NAME = "python.languageServer"
 ENABLED_VALUES = {"default", "pylance"}

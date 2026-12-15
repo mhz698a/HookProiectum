@@ -7,7 +7,7 @@ import shutil
 from dataclasses import asdict, dataclass
 from typing import Any
 
-from hookproiectum.core.command_runner import CommandResult, run_command
+from core.command_runner import CommandResult, run_command
 
 
 @dataclass(frozen=True)

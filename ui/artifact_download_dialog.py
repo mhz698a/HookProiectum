@@ -22,7 +22,7 @@ from PyQt6.QtWidgets import (
     QVBoxLayout,
 )
 
-from hookproiectum.services.artifact_service import (
+from services.artifact_service import (
     ArtifactService,
     WorkflowArtifactInfo,
     WorkflowRunInfo,

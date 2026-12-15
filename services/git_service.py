@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from hookproiectum.core.command_runner import CommandResult, run_command
+from core.command_runner import CommandResult, run_command
 
 
 class GitService:

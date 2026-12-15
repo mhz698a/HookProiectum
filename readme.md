@@ -1,7 +1,6 @@
 # HookProiectum
 
-HookProiectum es una aplicacion de escritorio para Windows que permite registrar
-repositorios locales y ejecutar scripts auxiliares desde una ventana grafica.
+HookProiectum es una aplicación residente para Windows que administra repositorios locales y permanece disponible desde el área de notificación. Su ventana principal se inicia minimizada y se abre desde el menú de la bandeja del sistema.
 
 ## Caracteristicas
 
@@ -49,25 +48,27 @@ Este programa esta desarrollado con Python, PyQt6 y GitHub CLI (`gh`).
 
 ## Uso
 
-1. Ejecuta la aplicacion:
+1. Ejecuta el servicio residente:
 
    ```bat
    python app.py
    ```
 
-2. Pulsa **Agregar Repositorio** y selecciona una carpeta local.
-3. Selecciona el repositorio en la tabla central.
-4. Para ejecutar un script auxiliar, abre **Herramientas → Ejecutar script...**.
+2. HookProiectum inicia minimizado y presenta su icono en la bandeja del sistema.
+3. Usa **Abrir ventana** en el menú de bandeja para mostrar la interfaz.
+4. Pulsa **Agregar Repositorio** y selecciona una carpeta local; después selecciona el repositorio en la tabla.
+5. Ejecuta scripts auxiliares desde **Ejecutar script** en la toolbar inferior.
+
+El doble clic en el icono de bandeja también abre la ventana. El botón de cierre de la ventana la oculta y mantiene HookProiectum residente. El comando **Cerrar** del menú de bandeja termina la aplicación; **Reiniciar** inicia una nueva instancia y cierra la actual.
 
 Los archivos `.py` se ejecutan con el interprete de Python que ejecuta la
 aplicacion. Los archivos `.bat` se ejecutan mediante `cmd.exe`.
 
 ## Arquitectura interna
 
-La lógica compartida de la aplicación se organiza dentro del paquete `hookproiectum/`:
+La estructura de código está organizada directamente en la raíz del repositorio:
 
 ```text
-hookproiectum/
 ├── core/
 │   ├── command_runner.py       # Ejecución común de procesos externos
 │   └── repository_context.py   # Contexto normalizado del repositorio
@@ -91,12 +92,11 @@ hookproiectum/
     ├── artifact_manager_dialog.py      # Archivos locales y publicación de Releases
     ├── create_issue_dialog.py          # Formulario para Issues
     ├── repository_tree_dialog.py       # Árbol, conteos y copia al portapapeles
-    └── pyqt_interface_dialog.py        # Capturas de QWidget/QDialog
+    ├── pyqt_interface_dialog.py        # Capturas de QWidget/QDialog
+    └── tray_service.py                  # Bandeja, menú y ciclo de vida residente
 ```
 
-La ventana principal conserva `app.py` como punto de entrada. Los scripts de
-`scripts/` siguen disponibles durante la migración y se integrarán
-progresivamente con estos servicios.
+app.py es el punto de entrada. Las carpetas config/, core/, services/ y ui/ son paquetes de primer nivel; ya no existe el contenedor hookproiectum/. Los scripts de scripts/ siguen disponibles para ejecución independiente.
 
 El almacenamiento mantiene el formato anterior de
 `%APPDATA%\HookProiectum\repos_config.json`, con los campos `nombre` y
@@ -109,11 +109,11 @@ La ventana principal se organiza en tres áreas:
 
 - **Toolbar superior:** agregar repositorios, eliminar el registro seleccionado, consultar el estado de GitHub CLI y activar/desactivar Pylance.
 - **Tabla central:** Nombre, Ruta, Rama y Pull Request. Las cuatro columnas distribuyen el ancho disponible por igual.
-- **Toolbar inferior:** acciones contextuales para Pull Requests, artefactos, Issues, explorador de archivos, vista de árbol e interfaces PyQt.
+- **Toolbar inferior:** acciones contextuales para Pull Requests, artefactos, Issues, explorador de archivos, vista de árbol, interfaces PyQt y **Ejecutar script**.
 
 Todas las acciones de la toolbar inferior están conectadas: Pull Requests, artefactos y Releases, Issues, explorador, vista de árbol e interfaces PyQt. La fusión de PR depende de que el repositorio seleccionado tenga un Pull Request abierto asociado.
 
-El ejecutor general de scripts se conserva como diálogo independiente en **Herramientas → Ejecutar script...**, utilizando la carpeta scripts/ y el repositorio seleccionado como directorio de trabajo.
+El ejecutor general de scripts se abre desde **Ejecutar script** en la toolbar inferior, utilizando la carpeta scripts/ y el repositorio seleccionado como directorio de trabajo. La barra de menús de la ventana principal fue eliminada.
 
 ## Herramientas superiores
 
@@ -190,3 +190,18 @@ Los scripts independientes también usan los nuevos criterios: `git-get_artifact
 - Las clases que no puedan instanciarse muestran su error en una pestaña individual. Los módulos sin interfaces muestran un aviso dentro del visor.
 - Recargar interfaces vuelve a importar el archivo y actualiza las capturas. Cerrar el visor retira el módulo temporal de sys.modules y las rutas temporales añadidas a sys.path.
 - La importación ejecuta el código del archivo seleccionado y los constructores de las clases capturadas. Solo debe seleccionarse código de confianza. El visor no ejecuta automáticamente todos los archivos Python del repositorio.
+
+
+## Servicio residente y bandeja del sistema
+
+- Al iniciar, HookProiectum muestra la ventana minimizada y crea un icono en el área de notificación de Windows.
+- El menú del icono contiene **Abrir ventana**, **Reiniciar** y **Cerrar**. El doble clic sobre el icono abre la ventana.
+- Cerrar la ventana con el botón X la oculta sin terminar el proceso. La aplicación permanece disponible desde la bandeja.
+- **Reiniciar** inicia una instancia nueva con el mismo intérprete y argumentos de ejecución y después cierra la instancia actual.
+- **Cerrar** oculta el icono y termina la aplicación.
+- Si Windows no ofrece un área de notificación disponible, HookProiectum abre la ventana maximizada y permite cerrarla normalmente.
+- El servicio es un proceso de escritorio residente en la sesión del usuario; no instala un servicio de Windows en segundo plano sin interfaz interactiva.
+
+## Estructura de carpetas
+
+Los paquetes config/, core/, services/ y ui/ están directamente en la raíz del proyecto. Los imports usan esos paquetes de primer nivel, por ejemplo: from services.git_service import GitService.

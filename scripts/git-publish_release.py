@@ -10,7 +10,7 @@ APP_ROOT = Path(__file__).resolve().parents[1]
 if str(APP_ROOT) not in sys.path:
     sys.path.insert(0, str(APP_ROOT))
 
-from hookproiectum.services.artifact_service import ArtifactService
+from services.artifact_service import ArtifactService
 
 
 def main() -> int:

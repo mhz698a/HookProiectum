@@ -23,7 +23,7 @@ class ScriptRunnerDialog(QDialog):
     def __init__(self, repository_path: str, parent=None) -> None:
         super().__init__(parent)
         self.repository_path = os.path.normpath(repository_path)
-        self.scripts_directory = Path(__file__).resolve().parents[2] / "scripts"
+        self.scripts_directory = Path(__file__).resolve().parents[1] / "scripts"
 
         self.setWindowTitle("Ejecutar script")
         self.setMinimumWidth(440)

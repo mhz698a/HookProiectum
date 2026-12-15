@@ -12,7 +12,7 @@ from PyQt6.QtWidgets import (
     QVBoxLayout,
 )
 
-from hookproiectum.services.pull_request_service import PullRequestInfo
+from services.pull_request_service import PullRequestInfo
 
 
 class PullRequestDialog(QDialog):
