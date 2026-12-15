@@ -115,7 +115,7 @@ La ventana principal se organiza en tres áreas:
 
 Todas las acciones de la toolbar inferior están conectadas: Pull Requests, artefactos y Releases, Issues, explorador, vista de árbol e interfaces PyQt. La fusión de PR depende de que el repositorio seleccionado tenga un Pull Request abierto asociado.
 
-**Commit y Push** abre una consola CMD independiente en la carpeta del repositorio seleccionado. Invoca `cmd.exe /d /k call` con la ruta del archivo BAT como argumento independiente, evitando comillas anidadas. Solicita el mensaje del commit, prepara los cambios, ejecuta el commit y después el push a `origin`; informa el resultado y mantiene la consola abierta. Si falla el commit, no intenta el push, y solo muestra éxito cuando ambas operaciones terminan correctamente.
+**Commit y Push** abre una consola CMD independiente en la carpeta del repositorio seleccionado. Invoca `cmd.exe /d /k call` con la ruta del archivo BAT como argumento independiente, evitando comillas anidadas. Antes de solicitar el mensaje comprueba los cambios con `git status --porcelain` y `findstr`, incluidos archivos eliminados, nuevos, modificados y renombrados; después prepara los cambios, ejecuta el commit y el push a `origin`. La consola permanece abierta. Si falla el commit, no intenta el push, y solo muestra éxito cuando ambas operaciones terminan correctamente.
 
 El ejecutor general de scripts se abre desde **Ejecutar script** en la toolbar inferior, utilizando la carpeta scripts/ y el repositorio seleccionado como directorio de trabajo. La barra de menús de la ventana principal fue eliminada.
 

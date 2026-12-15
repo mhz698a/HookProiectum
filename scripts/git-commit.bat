@@ -50,12 +50,14 @@ echo [+] Estado actual:
 git status --short --untracked-files=all
 echo.
 
-set "HAY_CAMBIOS="
-for /f "delims=" %%i in ('git status --porcelain --untracked-files=all 2^>nul') do set "HAY_CAMBIOS=1"
-if not defined HAY_CAMBIOS (
+rem findstr comprueba las dos columnas de estado de porcelain sin
+rem depender de FOR /F, que puede descartar o normalizar espacios iniciales.
+git status --porcelain --untracked-files=all | findstr /r /c:"^.. " >nul
+if errorlevel 1 (
     echo [INFO] No hay cambios nuevos para confirmar.
     goto :failed
 )
+echo [OK] Git detecto cambios pendientes.
 
 set "MENSAJE="
 echo Escribe el mensaje del commit y presiona ENTER:
