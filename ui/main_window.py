@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 from typing import Any
 
-from PyQt6.QtCore import Qt, QUrl
+from PyQt6.QtCore import QEvent, Qt, QUrl
 from PyQt6.QtGui import QAction, QDesktopServices
 from PyQt6.QtWidgets import (
     QDialog,
@@ -73,6 +73,17 @@ class HookProiectumWindow(QMainWindow):
         self._build_top_toolbar()
         self._build_bottom_toolbar()
         self.refresh_table()
+
+    def changeEvent(self, event) -> None:
+        """Revalida el PR de la rama activa al volver a la ventana desde otra app."""
+        super().changeEvent(event)
+        if (
+            event.type() == QEvent.Type.ActivationChange
+            and self.isActiveWindow()
+            and hasattr(self, "repository_table")
+            and not self._pr_detection_in_progress
+        ):
+            self._sync_selected_repository_pull_request()
 
     def closeEvent(self, event) -> None:
         """Oculta la ventana mientras HookProiectum siga residente en la bandeja."""
