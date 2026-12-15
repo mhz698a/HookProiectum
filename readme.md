@@ -56,8 +56,8 @@ Este programa esta desarrollado con Python, PyQt6 y GitHub CLI (`gh`).
    ```
 
 2. Pulsa **Agregar Repositorio** y selecciona una carpeta local.
-3. Coloca los scripts que quieras ejecutar dentro de `scripts/`.
-4. Selecciona el repositorio y el script, y pulsa **Ejecutar en CMD**.
+3. Selecciona el repositorio en la tabla central.
+4. Para ejecutar un script auxiliar, abre **Herramientas → Ejecutar script...**.
 
 Los archivos `.py` se ejecutan con el interprete de Python que ejecuta la
 aplicacion. Los archivos `.bat` se ejecutan mediante `cmd.exe`.
@@ -73,10 +73,13 @@ hookproiectum/
 │   └── repository_context.py   # Contexto normalizado del repositorio
 ├── config/
 │   └── repository_store.py     # Persistencia de repositorios
-└── services/
-    ├── git_service.py          # Consultas y operaciones Git
-    ├── github_cli_service.py   # Estado y autenticación de gh
-    └── vscode_service.py       # Localización de settings.json de VS Code
+├── services/
+│   ├── git_service.py          # Consultas y operaciones Git
+│   ├── github_cli_service.py   # Estado y autenticación de gh
+│   └── vscode_service.py       # Localización de settings.json de VS Code
+└── ui/
+    ├── main_window.py          # Ventana principal
+    └── script_runner_dialog.py # Ejecutor independiente de scripts
 ```
 
 La ventana principal conserva `app.py` como punto de entrada. Los scripts de
