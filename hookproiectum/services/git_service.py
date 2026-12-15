@@ -124,6 +124,27 @@ class GitService:
             timeout=300,
         )
 
+    def update_from_pull_request(
+        self,
+        repository_path: str | os.PathLike[str],
+        pull_request_number: int,
+    ) -> list[CommandResult]:
+        """Actualiza la rama actual desde la referencia de PR con fast-forward."""
+        fetch_result = self.run(
+            repository_path,
+            ["fetch", "origin", f"refs/pull/{pull_request_number}/head"],
+            timeout=300,
+        )
+        if not fetch_result.ok:
+            return [fetch_result]
+
+        merge_result = self.run(
+            repository_path,
+            ["merge", "--ff-only", "FETCH_HEAD"],
+            timeout=120,
+        )
+        return [fetch_result, merge_result]
+
     def fetch_origin(
         self,
         repository_path: str | os.PathLike[str],
