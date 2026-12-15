@@ -1,6 +1,5 @@
 import sys
 import os
-import json
 import subprocess
 
 from PyQt6.QtWidgets import (
@@ -10,27 +9,15 @@ from PyQt6.QtWidgets import (
 )
 from PyQt6.QtCore import Qt
 
-# --- RUTAS Y CONFIGURACIÓN ---
+from hookproiectum.config.repository_store import (
+    CONFIG_FILE,
+    cargar_repos,
+    guardar_repos,
+)
+
+# --- RUTAS DE LA APLICACIÓN ---
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 SCRIPTS_DIR = os.path.join(BASE_DIR, "scripts")
-
-APPDATA_DIR = os.path.join(os.getenv("APPDATA") or os.path.expanduser("~"), "HookProiectum")
-os.makedirs(APPDATA_DIR, exist_ok=True)
-CONFIG_FILE = os.path.join(APPDATA_DIR, "repos_config.json")
-
-
-def cargar_repos():
-    if os.path.exists(CONFIG_FILE):
-        with open(CONFIG_FILE, "r", encoding="utf-8") as f:
-            data = json.load(f)
-            if isinstance(data, list):
-                return data
-    return []
-
-
-def guardar_repos(lista_repos):
-    with open(CONFIG_FILE, "w", encoding="utf-8") as f:
-        json.dump(lista_repos, f, indent=4, ensure_ascii=False)
 
 
 class HookProiectumWindow(QMainWindow):
