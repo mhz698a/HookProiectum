@@ -78,8 +78,10 @@ hookproiectum/
 │   ├── github_cli_service.py   # Estado y autenticación de gh
 │   └── vscode_service.py       # Localización de settings.json de VS Code
 └── ui/
-    ├── main_window.py          # Ventana principal
-    └── script_runner_dialog.py # Ejecutor independiente de scripts
+    ├── main_window.py                  # Ventana principal
+    ├── script_runner_dialog.py         # Ejecutor independiente de scripts
+    ├── pull_request_dialog.py          # Selector de PR abiertos
+    └── create_branch_pr_dialog.py      # Formulario de rama y PR
 ```
 
 La ventana principal conserva `app.py` como punto de entrada. Los scripts de
