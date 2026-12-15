@@ -93,9 +93,13 @@ class ArtifactDownloadDialog(QDialog):
 
         destination_row = QHBoxLayout()
         destination_row.addWidget(QLabel("Carpeta de descarga:"))
-        self.destination_edit = QLineEdit(
-            str(Path(self.repository_path) / "Output" / "Artifacts")
+        default_destination = (
+            Path.home()
+            / "Downloads"
+            / "HookProiectum"
+            / Path(self.repository_path).name
         )
+        self.destination_edit = QLineEdit(str(default_destination))
         destination_row.addWidget(self.destination_edit, 1)
         browse_button = QPushButton("Examinar...")
         browse_button.clicked.connect(self._choose_destination)
