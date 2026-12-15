@@ -6,7 +6,7 @@ import json
 import os
 import re
 import shutil
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Sequence
 
@@ -337,9 +337,6 @@ class ArtifactService:
             raise ValueError("El tag del Release no puede estar vacío.")
         if not title:
             raise ValueError("El título del Release no puede estar vacío.")
-        if draft and prerelease:
-            raise ValueError("Un Release no puede publicarse como borrador y prerelease a la vez.")
-
         tag_check = run_command(
             ["git", "check-ref-format", f"refs/tags/{tag}"],
             cwd=repository_path,
