@@ -144,7 +144,7 @@ reciben como argumento o lo solicitan explícitamente.
 - La consulta de ejecuciones filtra simultáneamente por rama y SHA exactos. No se selecciona automáticamente una ejecución anterior por similitud de rama.
 - El diálogo muestra workflow, ejecución, estado, commit y los artefactos publicados en esa ejecución.
 - Solo habilita la descarga de artefactos no expirados pertenecientes a ejecuciones completadas correctamente.
-- Cada descarga se coloca en una carpeta propia bajo el destino elegido. No se limpia ni elimina el contenido existente de la carpeta de destino.
+- Cada descarga se coloca en una carpeta propia bajo el destino elegido. Por defecto se utiliza la carpeta Downloads/HookProiectum/nombre-del-repositorio. No se limpia ni elimina el contenido existente de la carpeta de destino.
 - Los archivos descargados se registran en la propiedad opcional `artifact_files` del repositorio en `repos_config.json`.
 
 **Gestionar artefactos y publicar Releases**
