@@ -1,23 +1,19 @@
 @echo off
 setlocal enabledelayedexpansion
 
-set "PR_FILE=.current_pr.tmp"
+set "PR_NUM=%~1"
 set "OUT_DIR=%CD%\Output"
 
-if not exist "%PR_FILE%" (
-    echo [ERROR] No se encontro %PR_FILE%.
-    exit /b 1
+if "!PR_NUM!"=="" (
+    set /p "PR_NUM=Numero del Pull Request cuyos artefactos deseas descargar: "
 )
-
-set /p PR_NUM=<"%PR_FILE%"
-for /f "tokens=* delims= " %%a in ("!PR_NUM!") do set "PR_NUM=%%a"
 
 if "!PR_NUM!"=="" (
-    echo [ERROR] %PR_FILE% esta vacio.
+    echo [ERROR] Debes indicar un numero de Pull Request.
     exit /b 1
 )
 
-echo PR detectado: #!PR_NUM!
+echo PR seleccionado: #!PR_NUM!
 
 :: 1. Obtener la rama (headRefName) y el ultimo commit (headRefOid) por separado
 set "BRANCH="
