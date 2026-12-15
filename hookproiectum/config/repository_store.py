@@ -32,6 +32,17 @@ class RepositoryStore:
             raise ValueError(
                 f"La configuración de repositorios debe contener una lista: {self.config_file}"
             )
+
+        for index, repository in enumerate(data):
+            if not isinstance(repository, dict):
+                raise ValueError(
+                    f"El registro {index + 1} de repositorios no es un objeto válido."
+                )
+            path = repository.get("ruta")
+            if not isinstance(path, str) or not path.strip():
+                raise ValueError(
+                    f"El registro {index + 1} no contiene una ruta válida."
+                )
         return data
 
     def save(self, repositories: list[dict[str, Any]]) -> None:
