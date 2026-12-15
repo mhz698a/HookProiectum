@@ -269,8 +269,8 @@ class HookProiectumWindow(QMainWindow):
         self.refresh_table(select_path=normalized_path)
 
     def remove_repository(self) -> None:
-        row = self.repository_table.currentRow()
-        if row < 0 or row >= len(self.repositories):
+        row = self._selected_row()
+        if row is None or row >= len(self.repositories):
             return
 
         repository = self.repositories[row]
@@ -340,15 +340,19 @@ class HookProiectumWindow(QMainWindow):
     # Estado contextual de las toolbars
     # ------------------------------------------------------------------
 
+    def _selected_row(self) -> int | None:
+        selected_rows = self.repository_table.selectionModel().selectedRows()
+        return selected_rows[0].row() if selected_rows else None
+
     def _selected_repository(self) -> dict[str, Any] | None:
-        row = self.repository_table.currentRow()
-        if row < 0 or row >= len(self.repositories):
+        row = self._selected_row()
+        if row is None or row >= len(self.repositories):
             return None
         return self.repositories[row]
 
     def _selected_pull_request(self) -> str | None:
-        row = self.repository_table.currentRow()
-        if row < 0:
+        row = self._selected_row()
+        if row is None:
             return None
         item = self.repository_table.item(row, 3)
         if item is None:
