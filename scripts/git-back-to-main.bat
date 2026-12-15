@@ -7,7 +7,10 @@ echo Actualizando la rama principal...
 echo ==========================================
 echo.
 
-for /f "delims=" %%b in ('gh repo view --json defaultBranchRef --jq ".defaultBranchRef.name" 2^>nul') do set "BASE_BRANCH=%%b"
+set "BASE_BRANCH=%~1"
+if "%BASE_BRANCH%"=="" (
+    for /f "delims=" %%b in ('gh repo view --json defaultBranchRef --jq ".defaultBranchRef.name" 2^>nul') do set "BASE_BRANCH=%%b"
+)
 if "%BASE_BRANCH%"=="" set "BASE_BRANCH=main"
 
 git fetch origin --prune

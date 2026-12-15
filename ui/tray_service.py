@@ -7,11 +7,11 @@ import sys
 from pathlib import Path
 
 from PyQt6.QtCore import QProcess
+from PyQt6.QtGui import QIcon
 from PyQt6.QtWidgets import (
     QApplication,
     QMenu,
     QMessageBox,
-    QStyle,
     QSystemTrayIcon,
 )
 
@@ -24,11 +24,11 @@ class TrayService:
         self.available = QSystemTrayIcon.isSystemTrayAvailable()
 
         self.icon = QSystemTrayIcon(window)
-        self.icon.setIcon(
-            QApplication.style().standardIcon(
-                QStyle.StandardPixmap.SP_ComputerIcon
-            )
-        )
+        icon_path = Path(__file__).resolve().parents[1] / "assets" / "icon.png"
+        if icon_path.is_file():
+            self.icon.setIcon(QIcon(str(icon_path)))
+        else:
+            self.icon.setIcon(QApplication.windowIcon())
         self.icon.setToolTip("HookProiectum")
 
         self.menu = QMenu(window)

@@ -5,11 +5,11 @@ HookProiectum es una aplicación residente para Windows que administra repositor
 ## Caracteristicas
 
 - Gestion de una lista de repositorios locales.
-- Seleccion de scripts Python (`.py`) o archivos batch (`.bat`) desde la carpeta
-  `scripts/`.
-- Ejecucion de cada script con el repositorio seleccionado como directorio de
-  trabajo.
-- Apertura de los scripts en una consola CMD independiente.
+- Ejecutor general de scripts Python (`.py`), Python Windowed (`.pyw`) y
+  Batch (`.bat`) desde la carpeta `scripts/`.
+- Asignación persistente de un ejecutable independiente por repositorio.
+- Ejecución del archivo asignado en una consola CMD independiente, sin bloquear
+  la interfaz.
 - Configuracion persistente en
   `%APPDATA%\HookProiectum\repos_config.json`.
 - Utilidades para Git y GitHub:
@@ -100,16 +100,18 @@ app.py es el punto de entrada. Las carpetas config/, core/, services/ y ui/ son 
 
 El almacenamiento mantiene el formato anterior de
 `%APPDATA%\HookProiectum\repos_config.json`, con los campos `nombre` y
-`ruta`. Las escrituras del archivo de configuración se realizan mediante un
-archivo temporal y sustitución atómica para reducir el riesgo de perder datos.
+`ruta`. Los repositorios también pueden guardar la propiedad opcional
+`execution_script`, con la ruta absoluta del ejecutable asignado. Las escrituras
+del archivo de configuración se realizan mediante un archivo temporal y
+sustitución atómica para reducir el riesgo de perder datos.
 
 ## Interfaz principal
 
 La ventana principal se organiza en tres áreas:
 
 - **Toolbar superior:** agregar y eliminar repositorios, actualizar ramas y asociaciones de PR, consultar el estado de GitHub CLI y activar/desactivar Pylance.
-- **Tabla central:** Nombre, Ruta, Rama y Pull Request. Las cuatro columnas distribuyen el ancho disponible por igual; la selección utiliza un acento azul claro.
-- **Toolbar inferior:** comienza con **Commit y Push**, seguido de las acciones de Pull Requests, artefactos, Issues, explorador de archivos, vista de árbol, interfaces PyQt y **Ejecutar script**.
+- **Tabla central:** Nombre, Ruta, Rama, Pull Request y Ejecutable asignado. Las columnas distribuyen el ancho disponible; la selección utiliza un acento azul claro.
+- **Toolbar inferior:** comienza con **Commit y Push**, seguido de **Asignar Ejecución** y **Ejecutar asignado**, y después las acciones de Pull Requests, artefactos, Issues, explorador de archivos, vista de árbol, interfaces PyQt y **Ejecutar script**.
 
 Todas las acciones de la toolbar inferior están conectadas: Pull Requests, artefactos y Releases, Issues, explorador, vista de árbol e interfaces PyQt. La fusión de PR depende de que el repositorio seleccionado tenga un Pull Request abierto asociado.
 
@@ -133,7 +135,7 @@ La gestión de Pull Requests se realiza desde la selección de la tabla:
 - **Obtener Pull Request:** cuando el repositorio no tiene un PR abierto asociado, lista los PR abiertos y permite seleccionar uno para obtenerlo.
 - **Refrescar Pull Request:** cuando hay un PR abierto asociado, actualiza directamente ese PR, sin volver a mostrar el selector. La operación ejecuta `gh pr checkout`, `git fetch` y `git merge --ff-only` en Windows Terminal (CMD si Windows Terminal no está disponible); la terminal permanece abierta para mostrar el log y los errores. Se bloquea cuando existen cambios locales sin confirmar y no utiliza `--force`.
 - **Crear rama nueva y PR:** solicita rama, rama base, título y descripción. Si existen cambios locales, exige marcar expresamente la inclusión de todos ellos mediante `git add --all` y proporcionar un mensaje de commit. Después publica la rama y crea el PR.
-- **Fusionar Pull Request y volver a Main:** trabaja con el PR asociado al repositorio seleccionado, solicita confirmación, realiza el merge y actualiza la rama principal predeterminada con fast-forward. Los PR Draft se marcan como listos antes del merge. Si GitHub deja el PR pendiente en una merge queue o auto-merge, HookProiectum no lo marca como fusionado hasta que la API confirme ese estado. No ejecuta reset ni fuerza cambios locales.
+- **Fusionar Pull Request y volver a Main:** trabaja con el PR asociado al repositorio seleccionado, solicita confirmación y realiza el merge. Después abre una ventana CMD visible que ejecuta fetch, checkout y pull --ff-only de la rama principal predeterminada; la consola permanece abierta para revisar cada resultado. Los PR Draft se marcan como listos antes del merge. Si GitHub deja el PR pendiente en una merge queue o auto-merge, HookProiectum no lo marca como fusionado hasta que la API confirme ese estado. No ejecuta reset ni fuerza cambios locales.
 
 Al iniciar la aplicación se programa una detección inicial de todos los repositorios en un worker de fondo; el proceso es silencioso y la interfaz permanece receptiva. **Actualizar lista** ejecuta el mismo análisis en segundo plano y muestra el resumen solo cuando termina. La selección de repositorios y la reactivación de la ventana también solicitan la detección del repositorio correspondiente sin bloquear la interfaz. Las consultas Git/GitHub y la obtención de las ramas se realizan fuera del hilo de Qt; la tabla muestra `Consultando...` mientras llegan los resultados. Al detectar un PR vinculado a la rama activa, la asociación se guarda automáticamente y el botón alterna entre **Obtener Pull Request** y **Refrescar Pull Request**. Si la rama activa no coincide con ningún PR y el repositorio tiene exactamente un PR abierto, se asocia ese único PR; si hay varios, evita elegir uno arbitrariamente.
 
@@ -200,6 +202,7 @@ Los scripts independientes también usan los nuevos criterios: `git-get_artifact
 ## Servicio residente y bandeja del sistema
 
 - Al iniciar, HookProiectum permanece oculto y crea un icono en el área de notificación de Windows. No muestra la ventana ni siquiera de forma minimizada.
+- `assets/icon.png` se utiliza como icono de la aplicación, la ventana y la bandeja. En Windows se establece además el AppUserModelID mediante ctypes para que el sistema identifique la aplicación con su icono.
 - El menú del icono contiene **Abrir ventana**, **Reiniciar** y **Cerrar**. El doble clic sobre el icono abre la ventana maximizada.
 - La ventana no se muestra al iniciar. Se presenta maximizada al elegir Abrir ventana o hacer doble clic en el icono. Cerrar la ventana con el botón X la oculta sin terminar el proceso; la aplicación permanece disponible desde la bandeja.
 - **Reiniciar** inicia una instancia nueva con el mismo intérprete y argumentos de ejecución y después cierra la instancia actual.

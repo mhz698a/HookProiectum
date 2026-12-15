@@ -140,6 +140,39 @@ class GitService:
             raise RuntimeError(f"No se pudo abrir CMD: {error}") from error
         return "CMD"
 
+    def open_return_to_base_terminal(
+        self,
+        repository_path: str | os.PathLike[str],
+        base_branch: str,
+    ) -> str:
+        """Abre CMD para actualizar la rama base después de fusionar un PR."""
+        if os.name != "nt":
+            raise RuntimeError("La actualización de la rama base en CMD está disponible solo en Windows.")
+
+        working_directory = Path(repository_path).expanduser().resolve()
+        if not self.is_repository(working_directory):
+            raise ValueError(
+                f"La carpeta seleccionada no contiene un repositorio Git: {working_directory}"
+            )
+
+        script_path = Path(__file__).resolve().parents[1] / "scripts" / "git-back-to-main.bat"
+        if not script_path.is_file():
+            raise FileNotFoundError(
+                f"No se encontró el script de regreso a la rama base: {script_path}"
+            )
+
+        command_shell = os.environ.get("COMSPEC", "cmd.exe")
+        command = [command_shell, "/k", "call", str(script_path), base_branch]
+        try:
+            subprocess.Popen(
+                command,
+                cwd=working_directory,
+                creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0),
+            )
+        except OSError as error:
+            raise RuntimeError(f"No se pudo abrir CMD: {error}") from error
+        return "CMD"
+
     def stage_all(self, repository_path: str | os.PathLike[str]) -> CommandResult:
         return self.run(repository_path, ["add", "--all"], timeout=60)
 

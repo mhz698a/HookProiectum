@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import os
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
 from PyQt6.QtCore import QEvent, QThreadPool, QTimer, Qt, QUrl, pyqtSlot
-from PyQt6.QtGui import QAction, QDesktopServices
+from PyQt6.QtGui import QAction, QDesktopServices, QIcon
 from PyQt6.QtWidgets import (
     QDialog,
     QFileDialog,
@@ -50,6 +52,9 @@ class HookProiectumWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
         self.setWindowTitle(self.WINDOW_TITLE)
+        icon_path = Path(__file__).resolve().parents[1] / "assets" / "icon.png"
+        if icon_path.is_file():
+            self.setWindowIcon(QIcon(str(icon_path)))
         self.resize(*self.WINDOW_SIZE)
         self.setMinimumSize(*self.MINIMUM_SIZE)
         self.menuBar().hide()
@@ -108,10 +113,10 @@ class HookProiectumWindow(QMainWindow):
     # ------------------------------------------------------------------
 
     def _build_table(self) -> None:
-        self.repository_table = QTableWidget(0, 4, self)
+        self.repository_table = QTableWidget(0, 5, self)
         self.repository_table.setObjectName("repositoryTable")
         self.repository_table.setHorizontalHeaderLabels(
-            ["Nombre", "Ruta", "Rama", "Pull Request"]
+            ["Nombre", "Ruta", "Rama", "Pull Request", "Ejecutable asignado"]
         )
 
         header = self.repository_table.horizontalHeader()
@@ -200,6 +205,20 @@ class HookProiectumWindow(QMainWindow):
                 "Preparar los cambios, crear el commit y enviarlo a origin en una consola CMD visible.",
                 False,
                 self.commit_and_push,
+            ),
+            (
+                "assign_execution",
+                "Asignar Ejecución",
+                "Seleccionar un archivo .py, .pyw o .bat para asociarlo al repositorio.",
+                False,
+                self.assign_execution_script,
+            ),
+            (
+                "run_assigned_execution",
+                "Ejecutar asignado",
+                "Ejecutar el archivo asignado en una consola independiente, sin bloquear HookProiectum.",
+                False,
+                self.run_assigned_execution_script,
             ),
             (
                 "get_refresh_pr",
@@ -654,7 +673,8 @@ class HookProiectumWindow(QMainWindow):
             else:
                 pull_request = "—"
 
-            values = (name, path, branch, pull_request)
+            assigned_script = str(repository.get("execution_script") or "").strip()
+            values = (name, path, branch, pull_request, assigned_script or "—")
             table.insertRow(row)
             for column, value in enumerate(values):
                 item = QTableWidgetItem(value)
@@ -674,6 +694,8 @@ class HookProiectumWindow(QMainWindow):
                             if part
                         )
                     )
+                elif column == 4 and assigned_script:
+                    item.setToolTip(assigned_script)
                 item.setData(Qt.ItemDataRole.UserRole, path)
                 table.setItem(row, column, item)
 
@@ -737,10 +759,17 @@ class HookProiectumWindow(QMainWindow):
         )
 
     def _update_selection_actions(self) -> None:
-        repository_selected = self._selected_repository() is not None
+        selected_repository = self._selected_repository()
+        repository_selected = selected_repository is not None
         pull_request_selected = self._selected_pull_request() is not None
 
         self.remove_repository_action.setEnabled(repository_selected)
+        assigned_action = self.repository_actions.get("run_assigned_execution")
+        if assigned_action is not None:
+            assigned_action.setEnabled(
+                repository_selected
+                and bool(str(selected_repository.get("execution_script") or "").strip())
+            )
 
         for key, action in self.repository_actions.items():
             enabled = repository_selected and self._action_implemented[key]
@@ -818,6 +847,90 @@ class HookProiectumWindow(QMainWindow):
             self.git_service.open_commit_push_terminal(repository_path)
         except (OSError, RuntimeError, ValueError, FileNotFoundError) as error:
             self._show_operation_error("Commit y Push", error)
+
+    def assign_execution_script(self) -> None:
+        """Asocia al repositorio un archivo Python, Python windowed o Batch."""
+        repository = self._selected_repository()
+        if repository is None:
+            return
+
+        selected_file, _filter = QFileDialog.getOpenFileName(
+            self,
+            "Asignar archivo de ejecución",
+            str(Path(str(repository.get("ruta", ""))).expanduser()),
+            "Archivos ejecutables (*.py *.pyw *.bat)",
+        )
+        if not selected_file:
+            return
+
+        script_path = Path(selected_file).expanduser().resolve()
+        if not script_path.is_file() or script_path.suffix.lower() not in {
+            ".py", ".pyw", ".bat"
+        }:
+            QMessageBox.warning(
+                self,
+                "Archivo no válido",
+                "Selecciona un archivo existente con extensión .py, .pyw o .bat.",
+            )
+            return
+
+        previous_value = repository.get("execution_script")
+        repository["execution_script"] = str(script_path)
+        if not self._save_repositories():
+            if previous_value is None:
+                repository.pop("execution_script", None)
+            else:
+                repository["execution_script"] = previous_value
+            return
+
+        self.refresh_table(select_path=str(repository.get("ruta", "")))
+
+    def run_assigned_execution_script(self) -> None:
+        """Ejecuta el archivo asignado en una consola independiente."""
+        repository = self._selected_repository()
+        if repository is None:
+            return
+
+        repository_path = Path(str(repository.get("ruta", ""))).expanduser()
+        script_path = Path(str(repository.get("execution_script") or "")).expanduser()
+        if not repository_path.is_dir():
+            QMessageBox.warning(
+                self, "Repositorio no disponible",
+                f"La carpeta del repositorio no existe:\n{repository_path}",
+            )
+            return
+        if not script_path.is_file() or script_path.suffix.lower() not in {
+            ".py", ".pyw", ".bat"
+        }:
+            QMessageBox.warning(
+                self, "Ejecución no disponible",
+                "El archivo asignado no existe o ya no tiene una extensión compatible. "
+                "Vuelve a usar Asignar Ejecución.",
+            )
+            return
+
+        command_shell = os.environ.get("COMSPEC", "cmd.exe")
+        suffix = script_path.suffix.lower()
+        if suffix in {".py", ".pyw"}:
+            python_executable = Path(sys.executable)
+            if python_executable.name.lower() == "pythonw.exe":
+                python_executable = python_executable.with_name("python.exe")
+            command = [
+                command_shell, "/k", str(python_executable), str(script_path)
+            ]
+        else:
+            command = [command_shell, "/k", "call", str(script_path)]
+
+        try:
+            subprocess.Popen(
+                command,
+                cwd=str(repository_path.resolve()),
+                creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0),
+            )
+        except OSError as error:
+            QMessageBox.critical(
+                self, "No se pudo ejecutar el archivo", str(error)
+            )
 
     def create_issue(self) -> None:
         """Redacta y crea un Issue en el repositorio seleccionado."""
@@ -1202,13 +1315,15 @@ class HookProiectumWindow(QMainWindow):
             self._show_operation_error("Fusionar Pull Request", error)
             return
 
-        results = self.git_service.return_to_base_branch(
-            repository_path,
-            default_branch,
-        )
-        failed_result = next((result for result in results if not result.ok), None)
-
         confirmed_merged = merged_pr.state == "MERGED" or bool(merged_pr.merged_at)
+        try:
+            self.git_service.open_return_to_base_terminal(
+                repository_path,
+                default_branch,
+            )
+            return_terminal_error = None
+        except (OSError, RuntimeError, ValueError, FileNotFoundError) as error:
+            return_terminal_error = str(error)
         stored_state = (
             "MERGED"
             if confirmed_merged
@@ -1223,15 +1338,13 @@ class HookProiectumWindow(QMainWindow):
         self._save_repositories()
         self.refresh_table(select_path=repository_path)
 
-        if failed_result is not None:
-            detail = failed_result.stderr.strip() or failed_result.stdout.strip()
-            status_text = "fusionado" if confirmed_merged else "aceptado por GitHub"
+        if return_terminal_error:
             QMessageBox.warning(
                 self,
                 "Pull Request procesado",
-                f"El PR #{number} fue {status_text}, pero no se pudo "
-                f"completar el regreso a '{default_branch}'.\n\n"
-                f"{detail}\n\nLa asociación del PR quedó conservada.",
+                f"El PR #{number} fue procesado, pero no se pudo abrir CMD "
+                f"para regresar a '{default_branch}'.\n\n"
+                f"{return_terminal_error}\n\nLa asociación del PR quedó conservada.",
             )
             return
 
@@ -1243,7 +1356,8 @@ class HookProiectumWindow(QMainWindow):
                 "aparece abierto. Puede estar esperando una merge queue o "
                 "la finalización de requisitos del repositorio. No se marcará "
                 "como fusionado hasta que GitHub confirme ese estado.\n\n"
-                f"Rama principal local actualizada: {default_branch}",
+                f"Se abrió CMD para actualizar la rama '{default_branch}' y mostrar "
+                "el resultado de cada comando.",
             )
             return
 
@@ -1251,7 +1365,8 @@ class HookProiectumWindow(QMainWindow):
             self,
             "Pull Request fusionado",
             f"Pull Request #{number} fusionado correctamente.\n\n"
-            f"Rama principal local actualizada: {default_branch}",
+            f"Se abrió CMD para regresar a '{default_branch}' y mostrar el "
+            "resultado de fetch, checkout y pull.",
         )
 
     # ------------------------------------------------------------------
