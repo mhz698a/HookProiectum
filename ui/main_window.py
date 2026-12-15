@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 from typing import Any
 
-from PyQt6.QtCore import QEvent, QThreadPool, QTimer, Qt, QUrl
+from PyQt6.QtCore import QEvent, QThreadPool, QTimer, Qt, QUrl, pyqtSlot
 from PyQt6.QtGui import QAction, QDesktopServices
 from PyQt6.QtWidgets import (
     QDialog,
@@ -25,10 +25,10 @@ from services.git_service import GitService
 from services.github_cli_service import GitHubCLIService
 from services.issue_service import GitHubIssueService
 from services.repository_tree_service import RepositoryTreeService
-from services.pull_request_service import PullRequestInfo, PullRequestService
+from services.pull_request_service import PullRequestService
 from services.pylance_service import PylanceService
-from services.vscode_service import VSCodeService
 from core.background_task import BackgroundTask
+from services.vscode_service import VSCodeService
 from ui.artifact_download_dialog import ArtifactDownloadDialog
 from ui.artifact_manager_dialog import ArtifactManagerDialog
 from ui.create_branch_pr_dialog import CreateBranchPullRequestDialog
@@ -467,6 +467,7 @@ class HookProiectumWindow(QMainWindow):
         worker.signals.finished.connect(self._on_repository_refresh_finished)
         worker.signals.failed.connect(self._on_repository_refresh_failed)
         self._repository_refresh_worker = worker
+        self._update_selection_actions()
         QThreadPool.globalInstance().start(worker)
 
     def _finish_repository_refresh(self) -> None:
@@ -491,6 +492,7 @@ class HookProiectumWindow(QMainWindow):
                 ),
             )
 
+    @pyqtSlot(object)
     def _on_repository_refresh_finished(
         self,
         results: list[dict[str, Any]],
@@ -573,6 +575,7 @@ class HookProiectumWindow(QMainWindow):
                 "\n".join(lines),
             )
 
+    @pyqtSlot(str)
     def _on_repository_refresh_failed(self, error_text: str) -> None:
         show_summary = self._refresh_show_summary
         self._finish_repository_refresh()
