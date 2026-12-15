@@ -711,7 +711,13 @@ class HookProiectumWindow(QMainWindow):
         failed_result = next((result for result in results if not result.ok), None)
 
         confirmed_merged = merged_pr.state == "MERGED" or bool(merged_pr.merged_at)
-        stored_state = "MERGED" if confirmed_merged else "MERGE_PENDING"
+        stored_state = (
+            "MERGED"
+            if confirmed_merged
+            else "MERGE_PENDING"
+            if merged_pr.state == "OPEN"
+            else merged_pr.state
+        )
         repository["pull_request"] = {
             **merged_pr.to_dict(),
             "state": stored_state,
