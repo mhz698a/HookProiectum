@@ -23,7 +23,7 @@ if errorlevel 1 (
     exit /b 1
 )
 
-if "%OUT_DIR%"=="" set "OUT_DIR=%CD%\Output\Artifacts\run-%RUN_ID%"
+if "%OUT_DIR%"=="" set "OUT_DIR=%USERPROFILE%\Downloads\HookProiectum\run-%RUN_ID%"
 if not exist "%OUT_DIR%" mkdir "%OUT_DIR%"
 
 echo Ejecucion seleccionada: #%RUN_ID%
