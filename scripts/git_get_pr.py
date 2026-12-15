@@ -1,120 +1,68 @@
+"""Obtiene una rama de Pull Request sin crear estado global por repositorio."""
+
 import argparse
-import os
 import shutil
 import subprocess
 import sys
+from pathlib import Path
 
 
-def run_command(command, shell=True):
-    """Ejecuta un comando en la terminal y devuelve su código de salida."""
-    result = subprocess.run(command, shell=shell)
+def run(command: list[str], cwd: Path) -> int:
+    result = subprocess.run(command, cwd=cwd, check=False)
     return result.returncode
 
 
-def main():
-  # Configurar argumentos de línea de comandos para aceptar rutas desde tasks.json
-  parser = argparse.ArgumentParser(
-      description=(
-          "Lista los Pull Requests disponibles y configura el entorno de"
-          " trabajo."
-      )
-  )
-  parser.add_argument(
-      "-p",
-      "--path",
-      type=str,
-      default=None,
-      help="Ruta del repositorio de Git donde se ejecutará el script.",
-  )
-  args = parser.parse_args()
+def main() -> int:
+    parser = argparse.ArgumentParser(
+        description="Lista Pull Requests abiertos y obtiene la rama seleccionada."
+    )
+    parser.add_argument(
+        "--path",
+        type=Path,
+        default=Path.cwd(),
+        help="Ruta local del repositorio.",
+    )
+    parser.add_argument(
+        "--pr",
+        type=int,
+        help="Número del Pull Request. Si se omite, se solicita interactivamente.",
+    )
+    args = parser.parse_args()
 
-  # Si se proporciona una ruta, cambiarse a ella
-  if args.path:
-    target_path = os.path.abspath(args.path)
-    if os.path.isdir(target_path):
-      os.chdir(target_path)
-      print(f"[>] Cambiando al directorio: {target_path}")
+    repository_path = args.path.expanduser().resolve()
+    if not repository_path.is_dir():
+        print(f"[ERROR] La ruta no existe: {repository_path}")
+        return 1
+
+    if shutil.which("gh") is None:
+        print("[ERROR] GitHub CLI no está instalado o no está en PATH.")
+        return 1
+
+    if args.pr is None:
+        print("[>] Pull Requests abiertos:")
+        if run(["gh", "pr", "list"], repository_path) != 0:
+            return 1
+        try:
+            number = int(input("Número del Pull Request que deseas obtener: ").strip())
+        except (ValueError, EOFError):
+            print("[ERROR] Debes indicar un número de Pull Request válido.")
+            return 1
     else:
-        print(f"[ERROR] La ruta especificada no existe: {target_path}")
-        input("Presiona Enter para salir...")
-        sys.exit(1)
+        number = args.pr
 
-  print("=" * 51)
-  print("    OBTENER RAMA DE PULL REQUEST (GITHUB CLI / GIT)")
-  print("=" * 51)
-  print()
+    if number <= 0:
+        print("[ERROR] El número del Pull Request debe ser positivo.")
+        return 1
 
-  # 1. Verificar si 'gh' (GitHub CLI) está disponible
-  has_gh = shutil.which("gh") is not None
+    result = run(["gh", "pr", "checkout", str(number)], repository_path)
+    if result != 0:
+        print(f"[ERROR] No se pudo obtener el Pull Request #{number}.")
+        return result
 
-  # 2. Si hay gh, mostrar la lista de PRs abiertos automáticamente
-  if has_gh:
-    print("[>] Pull Requests abiertos en el repositorio:\n")
-    run_command("gh pr list")
-    print("-" * 51)
-    print()
-
-  # 3. Solicitar número del PR
-  pr_number = input(
-      "Introduce el NÚMERO del Pull Request que deseas cargar: "
-  ).strip()
-
-  if not pr_number:
-    print("[ERROR] No especificaste ningún número de PR.")
-    input("Presiona Enter para salir...")
-    sys.exit(1)
-
-  print(f"\n[✓] Procesando PR #{pr_number}...\n")
-
-  # 4. Descargar y cambiar a la rama real del PR
-  if has_gh:
-    print("[Sincronizando con GitHub CLI...]")
-    code = run_command(f"gh pr checkout {pr_number}")
-    if code != 0:
-      print(
-          f"[ERROR] No se pudo hacer checkout del PR #{pr_number}. Verifica el"
-          " número."
-      )
-      input("Presiona Enter para salir...")
-      sys.exit(1)
-  else:
-    print("[Sincronizando referencias de Git...]")
-    run_command("git fetch origin --prune")
-
-    print("\nBuscando ramas remotas disponibles...")
-    run_command("git branch -r")
-    print()
-
-    branch_name = input(
-        "Copia y pega el nombre de la rama remota a la que quieres ir (ej."
-        " origin/feature-abc): "
-    ).strip()
-
-    if not branch_name:
-      print("[ERROR] No ingresaste ninguna rama.")
-      input("Presiona Enter para salir...")
-      sys.exit(1)
-
-    code = run_command(f"git checkout --track {branch_name}")
-    if code != 0:
-      run_command(f"git checkout {branch_name}")
-
-  # 5. Guardar PR actual en el archivo .current_pr.tmp
-  folder_path = args.path if args.path else "."
-  file_path = os.path.join(folder_path, ".current_pr.tmp")
-  
-  with open(file_path, "w", encoding="utf-8") as f:
-    f.write(pr_number)
-  print(f"[✓] Archivo '.current_pr.tmp' generado con el PR #{pr_number}.")
-
-  print()
-  print("=" * 51)
-  print(" [✓] ENTORNO LISTO EN VS CODE")
-  print(" Haz tus cambios en el código. Los commits que hagas")
-  print(" aquí se vincularán directamente al PR original.")
-  print("=" * 51)
-  input("Presiona Enter para salir...")
+    print(f"[OK] Pull Request #{number} obtenido en {repository_path}.")
+    print("[INFO] La asociación del PR se administra en la configuración de HookProiectum.")
+    return 0
 
 
 if __name__ == "__main__":
-  main()
+    raise SystemExit(main())
