@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 from typing import Any
 
-from PyQt6.QtCore import Qt, QUrl, QTimer
+from PyQt6.QtCore import Qt, QUrl
 from PyQt6.QtGui import QAction, QDesktopServices
 from PyQt6.QtWidgets import (
     QDialog,
@@ -73,7 +73,6 @@ class HookProiectumWindow(QMainWindow):
         self._build_top_toolbar()
         self._build_bottom_toolbar()
         self.refresh_table()
-        QTimer.singleShot(500, self._detect_missing_pull_requests_on_startup)
 
     def closeEvent(self, event) -> None:
         """Oculta la ventana mientras HookProiectum siga residente en la bandeja."""
@@ -342,28 +341,6 @@ class HookProiectumWindow(QMainWindow):
         if not branch or branch.startswith("(detached:"):
             return None
         return self.pull_request_service.find_for_branch(path, branch)
-
-    def _detect_missing_pull_requests(self) -> int:
-        """Detecta asociaciones ausentes sin sustituir PR guardados previamente."""
-        detected = 0
-        for repository in self.repositories:
-            current_pr = repository.get("pull_request")
-            if isinstance(current_pr, dict) and current_pr.get("number"):
-                continue
-            try:
-                pull_request = self._detect_pull_request_for_repository(repository)
-            except (OSError, RuntimeError, ValueError, FileNotFoundError):
-                continue
-            if pull_request is not None:
-                repository["pull_request"] = pull_request.to_dict()
-                detected += 1
-        return detected
-
-    def _detect_missing_pull_requests_on_startup(self) -> None:
-        detected = self._detect_missing_pull_requests()
-        if detected:
-            self._save_repositories()
-            self.refresh_table()
 
     def refresh_repositories(self) -> None:
         """Actualiza la información local y detecta PR en las ramas activas."""

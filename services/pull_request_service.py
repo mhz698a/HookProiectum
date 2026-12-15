@@ -105,6 +105,7 @@ class PullRequestService:
                 "--json",
                 self.PR_FIELDS,
             ],
+            timeout=45,
         )
         output = self._require_success("No se pudieron obtener los Pull Requests abiertos.", result)
         try:
@@ -119,6 +120,7 @@ class PullRequestService:
         result = self._gh(
             repository_path,
             ["pr", "view", str(number), "--json", self.PR_FIELDS],
+            timeout=45,
         )
         output = self._require_success(f"No se pudo obtener el Pull Request #{number}.", result)
         try:
