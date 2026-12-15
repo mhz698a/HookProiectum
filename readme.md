@@ -1,6 +1,6 @@
 # HookProiectum
 
-HookProiectum es una aplicación residente para Windows que administra repositorios locales y permanece disponible desde el área de notificación. Su ventana principal se inicia minimizada y se abre desde el menú de la bandeja del sistema.
+HookProiectum es una aplicación residente para Windows que administra repositorios locales y permanece disponible desde el área de notificación. Su ventana principal permanece oculta al iniciar; se abre maximizada desde el menú o el doble clic del icono de bandeja.
 
 ## Caracteristicas
 
@@ -107,8 +107,8 @@ archivo temporal y sustitución atómica para reducir el riesgo de perder datos.
 
 La ventana principal se organiza en tres áreas:
 
-- **Toolbar superior:** agregar repositorios, eliminar el registro seleccionado, consultar el estado de GitHub CLI y activar/desactivar Pylance.
-- **Tabla central:** Nombre, Ruta, Rama y Pull Request. Las cuatro columnas distribuyen el ancho disponible por igual.
+- **Toolbar superior:** agregar y eliminar repositorios, actualizar ramas y asociaciones de PR, consultar el estado de GitHub CLI y activar/desactivar Pylance.
+- **Tabla central:** Nombre, Ruta, Rama y Pull Request. Las cuatro columnas distribuyen el ancho disponible por igual; la selección utiliza un acento azul claro.
 - **Toolbar inferior:** acciones contextuales para Pull Requests, artefactos, Issues, explorador de archivos, vista de árbol, interfaces PyQt y **Ejecutar script**.
 
 Todas las acciones de la toolbar inferior están conectadas: Pull Requests, artefactos y Releases, Issues, explorador, vista de árbol e interfaces PyQt. La fusión de PR depende de que el repositorio seleccionado tenga un Pull Request abierto asociado.
@@ -128,11 +128,11 @@ El ejecutor general de scripts se abre desde **Ejecutar script** en la toolbar i
 
 La gestión de Pull Requests se realiza desde la selección de la tabla:
 
-- **Obtener/Actualizar Pull Request:** lista los PR abiertos del repositorio, permite seleccionar uno y obtiene su rama mediante `gh pr checkout`. Después descarga la referencia `refs/pull/{número}/head` y aplica únicamente un fast-forward. La operación se bloquea cuando existen cambios locales sin confirmar y no utiliza `--force`.
+- **Obtener/Actualizar Pull Request:** lista los PR abiertos, permite seleccionar uno y ejecuta `gh pr checkout`, `git fetch` y `git merge --ff-only` en Windows Terminal (CMD si Windows Terminal no está disponible). La terminal permanece abierta para mostrar el log y los errores. La operación se bloquea cuando existen cambios locales sin confirmar y no utiliza `--force`.
 - **Crear rama nueva y PR:** solicita rama, rama base, título y descripción. Si existen cambios locales, exige marcar expresamente la inclusión de todos ellos mediante `git add --all` y proporcionar un mensaje de commit. Después publica la rama y crea el PR.
 - **Fusionar Pull Request y volver a Main:** trabaja con el PR asociado al repositorio seleccionado, solicita confirmación, realiza el merge y actualiza la rama principal predeterminada con fast-forward. Los PR Draft se marcan como listos antes del merge. Si GitHub deja el PR pendiente en una merge queue o auto-merge, HookProiectum no lo marca como fusionado hasta que la API confirme ese estado. No ejecuta reset ni fuerza cambios locales.
 
-La asociación se guarda dentro del registro individual del repositorio en
+Al registrar un repositorio o actualizar la lista, HookProiectum busca un PR correspondiente a la rama local activa. Si esa rama no coincide con ningún PR y el repositorio tiene exactamente un PR abierto, lo asocia automáticamente; si hay varios, evita elegir uno arbitrariamente. Las asociaciones existentes se vuelven a consultar y se guardan por separado para cada repositorio. La asociación se guarda dentro del registro individual del repositorio en
 `repos_config.json`, bajo la propiedad opcional `pull_request`. Los registros
 anteriores que solo contienen `nombre` y `ruta` siguen siendo válidos. El PR
 asociado a un repositorio no se comparte con otros repositorios.

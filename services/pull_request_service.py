@@ -189,12 +189,18 @@ class PullRequestService:
             if isinstance(item, dict)
             and str(item.get("headRefName") or "") == branch_name
         ]
-        if not matches:
-            return None
+        if matches:
+            open_matches = [item for item in matches if item.state == "OPEN"]
+            candidates = open_matches or matches
+            return max(candidates, key=lambda item: item.updated_at)
 
-        open_matches = [item for item in matches if item.state == "OPEN"]
-        candidates = open_matches or matches
-        return max(candidates, key=lambda item: item.updated_at)
+        # En un repositorio importado puede estar activa la rama base mientras
+        # existe un único PR abierto en otra rama. Solo se asocia si no hay
+        # ambigüedad; con varios PR, la selección sigue siendo manual.
+        open_pull_requests = self.list_open(repository_path)
+        if len(open_pull_requests) == 1:
+            return open_pull_requests[0]
+        return None
 
     def open_update_terminal(
         self,

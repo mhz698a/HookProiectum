@@ -25,7 +25,7 @@ from services.git_service import GitService
 from services.github_cli_service import GitHubCLIService
 from services.issue_service import GitHubIssueService
 from services.repository_tree_service import RepositoryTreeService
-from services.pull_request_service import PullRequestService
+from services.pull_request_service import PullRequestInfo, PullRequestService
 from services.pylance_service import PylanceService
 from services.vscode_service import VSCodeService
 from ui.artifact_download_dialog import ArtifactDownloadDialog
@@ -331,7 +331,9 @@ class HookProiectumWindow(QMainWindow):
 
         self.refresh_table(select_path=normalized_path)
 
-    def _detect_pull_request_for_repository(self, repository: dict[str, Any]):
+    def _detect_pull_request_for_repository(
+        self, repository: dict[str, Any]
+    ) -> PullRequestInfo | None:
         """Busca el PR asociado a la rama local actualmente activa."""
         path = os.path.normpath(str(repository.get("ruta", "")))
         if not path or not os.path.isdir(path) or not self.git_service.is_repository(path):
@@ -383,25 +385,27 @@ class HookProiectumWindow(QMainWindow):
             checked += 1
             previous = repository.get("pull_request")
             pull_request = None
+            detection_error = None
 
-            if isinstance(previous, dict) and previous.get("number"):
+            try:
+                # Prioriza un PR de la rama activa para no conservar una asociación antigua.
+                pull_request = self._detect_pull_request_for_repository(repository)
+            except (OSError, RuntimeError, ValueError, FileNotFoundError) as error:
+                detection_error = error
+
+            if pull_request is None and isinstance(previous, dict) and previous.get("number"):
                 try:
                     pull_request = self.pull_request_service.get(
                         path, int(previous["number"])
                     )
-                except (OSError, RuntimeError, ValueError, FileNotFoundError):
-                    pull_request = None
-
-            if pull_request is None:
-                try:
-                    pull_request = self._detect_pull_request_for_repository(repository)
                 except (OSError, RuntimeError, ValueError, FileNotFoundError) as error:
-                    errors.append(
-                        f"{repository.get('nombre', Path(path).name)}: {error}"
-                    )
-                    continue
+                    detection_error = detection_error or error
 
             if pull_request is None:
+                if detection_error is not None:
+                    errors.append(
+                        f"{repository.get('nombre', Path(path).name)}: {detection_error}"
+                    )
                 continue
 
             new_data = pull_request.to_dict()
