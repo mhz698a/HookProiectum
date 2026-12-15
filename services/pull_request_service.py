@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
+import subprocess
+from pathlib import Path
 from dataclasses import asdict, dataclass
 from typing import Any
 
@@ -139,6 +142,116 @@ class PullRequestService:
         if not isinstance(branch, str) or not branch:
             raise ValueError("GitHub no informó una rama predeterminada.")
         return branch
+
+    def find_for_branch(
+        self,
+        repository_path: str,
+        branch_name: str,
+    ) -> PullRequestInfo | None:
+        """Encuentra el PR más reciente asociado a la rama local indicada."""
+        if not branch_name or branch_name.startswith("(detached:"):
+            return None
+
+        result = self._gh(
+            repository_path,
+            [
+                "pr",
+                "list",
+                "--state",
+                "all",
+                "--head",
+                branch_name,
+                "--limit",
+                "100",
+                "--json",
+                self.PR_FIELDS,
+            ],
+            timeout=45,
+        )
+        output = self._require_success(
+            f"No se pudieron detectar Pull Requests para la rama '{branch_name}'.",
+            result,
+        )
+        try:
+            payload = json.loads(output or "[]")
+        except json.JSONDecodeError as error:
+            raise ValueError(
+                "GitHub CLI devolvió una lista de Pull Requests inválida."
+            ) from error
+        if not isinstance(payload, list):
+            raise ValueError(
+                "La respuesta de GitHub CLI no contiene una lista de Pull Requests."
+            )
+
+        matches = [
+            self._from_payload(item)
+            for item in payload
+            if isinstance(item, dict)
+            and str(item.get("headRefName") or "") == branch_name
+        ]
+        if not matches:
+            return None
+
+        open_matches = [item for item in matches if item.state == "OPEN"]
+        candidates = open_matches or matches
+        return max(candidates, key=lambda item: item.updated_at)
+
+    def open_update_terminal(
+        self,
+        repository_path: str,
+        number: int,
+    ) -> str:
+        """Abre Windows Terminal o CMD y ejecuta allí la sincronización del PR."""
+        if os.name != "nt":
+            raise RuntimeError(
+                "La actualización en terminal está disponible únicamente en Windows."
+            )
+
+        working_directory = str(Path(repository_path).resolve())
+        script_path = Path(__file__).resolve().parents[1] / "scripts" / "git-refresh-pr.bat"
+        if not script_path.is_file():
+            raise FileNotFoundError(
+                f"No se encontró el script de actualización: {script_path}"
+            )
+
+        command_shell = os.environ.get("COMSPEC", "cmd.exe")
+        terminal_executable = shutil.which("wt.exe") or shutil.which("wt")
+        if terminal_executable:
+            terminal_command = [
+                terminal_executable,
+                "-d",
+                working_directory,
+                command_shell,
+                "/k",
+                "call",
+                str(script_path),
+                str(number),
+            ]
+            try:
+                subprocess.Popen(terminal_command, cwd=working_directory)
+                return "Windows Terminal"
+            except OSError:
+                # Si Windows Terminal no puede abrirse, se conserva una consola CMD visible.
+                pass
+
+        command = [
+            command_shell,
+            "/k",
+            "call",
+            str(script_path),
+            str(number),
+        ]
+        try:
+            subprocess.Popen(
+                command,
+                cwd=working_directory,
+                creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0),
+            )
+        except OSError as error:
+            raise RuntimeError(
+                f"No se pudo abrir una terminal de Windows para actualizar el PR: {error}"
+            ) from error
+        return "Símbolo del sistema"
 
     def checkout(self, repository_path: str, number: int) -> PullRequestInfo:
         result = self._gh(

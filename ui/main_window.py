@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 from typing import Any
 
-from PyQt6.QtCore import Qt, QUrl
+from PyQt6.QtCore import Qt, QUrl, QTimer
 from PyQt6.QtGui import QAction, QDesktopServices
 from PyQt6.QtWidgets import (
     QDialog,
@@ -73,6 +73,7 @@ class HookProiectumWindow(QMainWindow):
         self._build_top_toolbar()
         self._build_bottom_toolbar()
         self.refresh_table()
+        QTimer.singleShot(500, self._detect_missing_pull_requests_on_startup)
 
     def closeEvent(self, event) -> None:
         """Oculta la ventana mientras HookProiectum siga residente en la bandeja."""
@@ -109,6 +110,10 @@ class HookProiectumWindow(QMainWindow):
             QTableWidget.EditTrigger.NoEditTriggers
         )
         self.repository_table.setAlternatingRowColors(True)
+        self.repository_table.setStyleSheet(
+            "QTableWidget::item:selected { "
+            "background-color: #B3E5FC; color: #102A43; }"
+        )
         self.repository_table.setShowGrid(True)
         self.repository_table.setSortingEnabled(False)
         self.repository_table.itemSelectionChanged.connect(
@@ -135,6 +140,13 @@ class HookProiectumWindow(QMainWindow):
         )
         self.remove_repository_action.triggered.connect(self.remove_repository)
         toolbar.addAction(self.remove_repository_action)
+
+        self.refresh_repositories_action = QAction("Actualizar repositorios", self)
+        self.refresh_repositories_action.setToolTip(
+            "Actualizar ramas y detectar o sincronizar los Pull Requests asociados."
+        )
+        self.refresh_repositories_action.triggered.connect(self.refresh_repositories)
+        toolbar.addAction(self.refresh_repositories_action)
 
         toolbar.addSeparator()
 
@@ -300,17 +312,130 @@ class HookProiectumWindow(QMainWindow):
                 )
                 return
 
-        self.repositories.append(
-            {
-                "nombre": Path(normalized_path).name,
-                "ruta": normalized_path,
-            }
-        )
+        new_repository = {
+            "nombre": Path(normalized_path).name,
+            "ruta": normalized_path,
+        }
+        try:
+            detected_pr = self._detect_pull_request_for_repository(new_repository)
+            if detected_pr is not None:
+                new_repository["pull_request"] = detected_pr.to_dict()
+        except (OSError, RuntimeError, ValueError, FileNotFoundError):
+            # El registro del repositorio no depende de que GitHub esté disponible.
+            pass
+
+        self.repositories.append(new_repository)
         if not self._save_repositories():
             self.repositories.pop()
             return
 
         self.refresh_table(select_path=normalized_path)
+
+    def _detect_pull_request_for_repository(self, repository: dict[str, Any]):
+        """Busca el PR asociado a la rama local actualmente activa."""
+        path = os.path.normpath(str(repository.get("ruta", "")))
+        if not path or not os.path.isdir(path) or not self.git_service.is_repository(path):
+            return None
+        branch = self.git_service.current_branch(path)
+        if not branch or branch.startswith("(detached:"):
+            return None
+        return self.pull_request_service.find_for_branch(path, branch)
+
+    def _detect_missing_pull_requests(self) -> int:
+        """Detecta asociaciones ausentes sin sustituir PR guardados previamente."""
+        detected = 0
+        for repository in self.repositories:
+            current_pr = repository.get("pull_request")
+            if isinstance(current_pr, dict) and current_pr.get("number"):
+                continue
+            try:
+                pull_request = self._detect_pull_request_for_repository(repository)
+            except (OSError, RuntimeError, ValueError, FileNotFoundError):
+                continue
+            if pull_request is not None:
+                repository["pull_request"] = pull_request.to_dict()
+                detected += 1
+        return detected
+
+    def _detect_missing_pull_requests_on_startup(self) -> None:
+        detected = self._detect_missing_pull_requests()
+        if detected:
+            self._save_repositories()
+            self.refresh_table()
+
+    def refresh_repositories(self) -> None:
+        """Actualiza la información local y detecta PR en las ramas activas."""
+        selected = self._selected_repository()
+        selected_path = (
+            os.path.normpath(str(selected.get("ruta", "")))
+            if selected is not None
+            else None
+        )
+        checked = 0
+        detected = 0
+        updated = 0
+        errors: list[str] = []
+
+        for repository in self.repositories:
+            path = os.path.normpath(str(repository.get("ruta", "")))
+            if not path or not os.path.isdir(path) or not self.git_service.is_repository(path):
+                continue
+            checked += 1
+            previous = repository.get("pull_request")
+            pull_request = None
+
+            if isinstance(previous, dict) and previous.get("number"):
+                try:
+                    pull_request = self.pull_request_service.get(
+                        path, int(previous["number"])
+                    )
+                except (OSError, RuntimeError, ValueError, FileNotFoundError):
+                    pull_request = None
+
+            if pull_request is None:
+                try:
+                    pull_request = self._detect_pull_request_for_repository(repository)
+                except (OSError, RuntimeError, ValueError, FileNotFoundError) as error:
+                    errors.append(
+                        f"{repository.get('nombre', Path(path).name)}: {error}"
+                    )
+                    continue
+
+            if pull_request is None:
+                continue
+
+            new_data = pull_request.to_dict()
+            if not isinstance(previous, dict) or previous.get("number") != new_data["number"]:
+                detected += 1
+            if previous != new_data:
+                repository["pull_request"] = new_data
+                updated += 1
+
+        if updated:
+            self._save_repositories()
+
+        self.refresh_table(select_path=selected_path)
+        lines = [
+            f"Repositorios revisados: {checked}",
+            f"Pull Requests detectados: {detected}",
+            f"Asociaciones actualizadas: {updated}",
+        ]
+        if errors:
+            lines.extend(["", "No se pudieron consultar algunos repositorios:"])
+            lines.extend(errors[:5])
+            if len(errors) > 5:
+                lines.append(f"... y {len(errors) - 5} más.")
+            QMessageBox.warning(
+                self,
+                "Actualización de repositorios",
+                "\n".join(lines),
+            )
+        else:
+            QMessageBox.information(
+                self,
+                "Actualización de repositorios",
+                "\n".join(lines),
+            )
 
     def remove_repository(self) -> None:
         row = self._selected_row()
@@ -649,45 +774,27 @@ class HookProiectumWindow(QMainWindow):
             if selected is None:
                 return
 
-            current = self.pull_request_service.checkout(
+            terminal_name = self.pull_request_service.open_update_terminal(
                 repository_path,
                 selected.number,
             )
-            update_results = self.git_service.update_from_pull_request(
-                repository_path,
-                selected.number,
-            )
-            update_failure = next(
-                (result for result in update_results if not result.ok),
-                None,
-            )
-            repository["pull_request"] = current.to_dict()
+            repository["pull_request"] = selected.to_dict()
             if not self._save_repositories():
                 QMessageBox.warning(
                     self,
-                    "Pull Request obtenido",
-                    f"El PR #{current.number} se obtuvo correctamente, "
-                    "pero no se pudo guardar su asociación en la configuración.",
+                    "Actualización de Pull Request",
+                    f"Se abrió la terminal para el PR #{selected.number}, "
+                    "pero no se pudo guardar su asociación local.",
                 )
             self.refresh_table(select_path=repository_path)
 
-            if update_failure is not None:
-                detail = update_failure.stderr.strip() or update_failure.stdout.strip()
-                QMessageBox.warning(
-                    self,
-                    "Pull Request obtenido parcialmente",
-                    f"Se obtuvo la rama del PR #{current.number}, pero no se pudo "
-                    "actualizar por fast-forward. No se forzaron ni descartaron "
-                    f"commits locales.\\n\\n{detail}",
-                )
-                return
-
             QMessageBox.information(
                 self,
-                "Pull Request obtenido",
-                f"Pull Request #{current.number} obtenido y actualizado.\\n\\n"
-                f"Rama local: {current.head_branch}\\n"
-                f"Título: {current.title}",
+                "Actualización iniciada",
+                f"Se abrió {terminal_name} para actualizar el Pull Request "
+                f"#{selected.number}.\\n\\n"
+                "El proceso de Git y GitHub CLI se ejecuta en esa terminal; "
+                "su salida y cualquier error permanecerán visibles.",
             )
         except (OSError, RuntimeError, ValueError, FileNotFoundError) as error:
             self._show_operation_error("Obtener Pull Request", error)
