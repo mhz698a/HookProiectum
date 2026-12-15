@@ -109,13 +109,13 @@ sustitución atómica para reducir el riesgo de perder datos.
 
 La ventana principal se organiza en tres áreas:
 
-- **Toolbar superior:** agregar y eliminar repositorios, actualizar ramas y asociaciones de PR, consultar el estado de GitHub CLI y activar/desactivar Pylance.
+- **Toolbar superior:** agregar y eliminar repositorios, actualizar ramas y asociaciones de PR, **Reiniciar Servicio** (con confirmación), consultar el estado de GitHub CLI y activar/desactivar Pylance.
 - **Tabla central:** Nombre, Ruta, Rama, Pull Request y Ejecutable asignado. Las columnas distribuyen el ancho disponible; la selección utiliza un acento azul claro.
 - **Toolbar inferior:** comienza con **Commit y Push**, seguido de **Asignar Ejecución** y **Ejecutar asignado**, y después las acciones de Pull Requests, artefactos, Issues, explorador de archivos, vista de árbol, interfaces PyQt y **Ejecutar script**.
 
 Todas las acciones de la toolbar inferior están conectadas: Pull Requests, artefactos y Releases, Issues, explorador, vista de árbol e interfaces PyQt. La fusión de PR depende de que el repositorio seleccionado tenga un Pull Request abierto asociado.
 
-**Commit y Push** abre una consola CMD independiente en la carpeta del repositorio seleccionado. Solicita el mensaje del commit, prepara los cambios, ejecuta el commit y después el push a `origin`; informa el resultado y mantiene la consola abierta. Si falla el commit, no intenta el push, y solo muestra éxito cuando ambas operaciones terminan correctamente.
+**Commit y Push** abre una consola CMD independiente en la carpeta del repositorio seleccionado. Invoca `cmd.exe /d /k call` con la ruta del archivo BAT como argumento independiente, evitando comillas anidadas. Solicita el mensaje del commit, prepara los cambios, ejecuta el commit y después el push a `origin`; informa el resultado y mantiene la consola abierta. Si falla el commit, no intenta el push, y solo muestra éxito cuando ambas operaciones terminan correctamente.
 
 El ejecutor general de scripts se abre desde **Ejecutar script** en la toolbar inferior, utilizando la carpeta scripts/ y el repositorio seleccionado como directorio de trabajo. La barra de menús de la ventana principal fue eliminada.
 
@@ -204,9 +204,10 @@ Los scripts independientes también usan los nuevos criterios: `git-get_artifact
 - Al iniciar, HookProiectum permanece oculto y crea un icono en el área de notificación de Windows. No muestra la ventana ni siquiera de forma minimizada.
 - `assets/icon.png` se utiliza como icono de la aplicación, la ventana y la bandeja. En Windows se establece además el AppUserModelID mediante ctypes para que el sistema identifique la aplicación con su icono.
 - El menú del icono contiene **Abrir ventana**, **Reiniciar** y **Cerrar**. El doble clic sobre el icono abre la ventana maximizada.
-- La ventana no se muestra al iniciar. Se presenta maximizada al elegir Abrir ventana o hacer doble clic en el icono. Cerrar la ventana con el botón X la oculta sin terminar el proceso; la aplicación permanece disponible desde la bandeja.
-- **Reiniciar** inicia una instancia nueva con el mismo intérprete y argumentos de ejecución y después cierra la instancia actual.
-- **Cerrar** oculta el icono y termina la aplicación.
+- La ventana no se muestra al iniciar. Se presenta maximizada al elegir Abrir ventana o hacer doble clic en el icono.
+- Al cerrar la ventana con X se muestran tres opciones: **Cerrar servicio**, **Minimizar en el tray** y **Cancelar**.
+- **Reiniciar** desde la bandeja o **Reiniciar Servicio** desde la toolbar superior inicia una instancia nueva con el mismo intérprete y argumentos y después cierra la actual. El botón de la toolbar solicita confirmación.
+- **Cerrar** desde el menú de bandeja termina la aplicación directamente.
 - Si Windows no ofrece un área de notificación disponible, HookProiectum abre la ventana maximizada y permite cerrarla normalmente.
 - El servicio es un proceso de escritorio residente en la sesión del usuario; no instala un servicio de Windows en segundo plano sin interfaz interactiva.
 

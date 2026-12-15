@@ -129,7 +129,10 @@ class GitService:
             )
 
         command_shell = os.environ.get("COMSPEC", "cmd.exe")
-        command = [command_shell, "/k", f'call "{script_path}"']
+        # cmd.exe recibe CALL y la ruta como argumentos separados. Pasar
+        # "call \"ruta\"" como un único argumento añade comillas anidadas
+        # y CMD intenta ejecutar la propia ruta entrecomillada como comando.
+        command = [command_shell, "/d", "/k", "call", str(script_path)]
         try:
             subprocess.Popen(
                 command,

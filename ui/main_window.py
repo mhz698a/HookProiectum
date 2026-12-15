@@ -11,6 +11,7 @@ from typing import Any
 from PyQt6.QtCore import QEvent, QThreadPool, QTimer, Qt, QUrl, pyqtSlot
 from PyQt6.QtGui import QAction, QDesktopServices, QIcon
 from PyQt6.QtWidgets import (
+    QApplication,
     QDialog,
     QFileDialog,
     QHeaderView,
@@ -100,13 +101,46 @@ class HookProiectumWindow(QMainWindow):
             self._sync_selected_repository_pull_request()
 
     def closeEvent(self, event) -> None:
-        """Oculta la ventana mientras HookProiectum siga residente en la bandeja."""
+        """Permite cerrar el servicio, ocultar la ventana o cancelar el cierre."""
         tray_service = self._tray_service
-        if tray_service is not None and tray_service.available and not self._allow_close:
+        if tray_service is None or not tray_service.available or self._allow_close:
+            event.accept()
+            return
+
+        dialog = QMessageBox(self)
+        dialog.setWindowTitle("Cerrar HookProiectum")
+        dialog.setText("¿Qué deseas hacer con HookProiectum?")
+        close_button = dialog.addButton(
+            "Cerrar servicio",
+            QMessageBox.ButtonRole.DestructiveRole,
+        )
+        tray_button = dialog.addButton(
+            "Minimizar en el tray",
+            QMessageBox.ButtonRole.ActionRole,
+        )
+        cancel_button = dialog.addButton(
+            "Cancelar",
+            QMessageBox.ButtonRole.RejectRole,
+        )
+        dialog.setDefaultButton(cancel_button)
+        dialog.exec()
+
+        clicked_button = dialog.clickedButton()
+        if clicked_button is tray_button:
             event.ignore()
             self.hide()
             return
-        event.accept()
+
+        if clicked_button is close_button:
+            tray_service.icon.hide()
+            self._allow_close = True
+            event.accept()
+            application = QApplication.instance()
+            if application is not None:
+                application.quit()
+            return
+
+        event.ignore()
 
     # ------------------------------------------------------------------
     # Construcción de interfaz
@@ -172,6 +206,15 @@ class HookProiectumWindow(QMainWindow):
         self.refresh_repositories_action.triggered.connect(self.refresh_repositories)
         toolbar.addAction(self.refresh_repositories_action)
 
+        self.restart_service_action = QAction("Reiniciar Servicio", self)
+        self.restart_service_action.setToolTip(
+            "Iniciar una nueva instancia de HookProiectum y cerrar la actual."
+        )
+        self.restart_service_action.triggered.connect(
+            self.restart_service_with_confirmation
+        )
+        toolbar.addAction(self.restart_service_action)
+
         toolbar.addSeparator()
 
         self.github_status_action = QAction("GitHub CLI Status", self)
@@ -189,6 +232,30 @@ class HookProiectumWindow(QMainWindow):
         )
         self.pylance_action.triggered.connect(self.toggle_pylance)
         toolbar.addAction(self.pylance_action)
+
+    def restart_service_with_confirmation(self) -> None:
+        """Pide confirmación antes de reiniciar el proceso residente."""
+        answer = QMessageBox.question(
+            self,
+            "Reiniciar Servicio",
+            "¿Deseas reiniciar HookProiectum?\n\n"
+            "Se iniciará una nueva instancia y la actual se cerrará.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+
+        tray_service = self._tray_service
+        if tray_service is None:
+            QMessageBox.critical(
+                self,
+                "Reiniciar Servicio",
+                "El servicio de bandeja todavía no está inicializado.",
+            )
+            return
+
+        tray_service.restart_service()
 
     def _build_bottom_toolbar(self) -> None:
         toolbar = QToolBar("Operaciones del repositorio")
