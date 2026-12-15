@@ -1,5 +1,5 @@
 @echo off
-setlocal
+setlocal EnableDelayedExpansion
 chcp 65001 > nul
 
 git rev-parse --is-inside-work-tree >nul 2>&1
@@ -48,17 +48,17 @@ set /p "PR_DESC=Descripcion del Pull Request: "
 set "HAS_CHANGES=0"
 for /f "delims=" %%s in ('git status --porcelain --untracked-files=all') do set "HAS_CHANGES=1"
 
-if "%HAS_CHANGES%"=="1" (
+if "!HAS_CHANGES!"=="1" (
     echo.
     echo Se detectaron cambios locales. No se incluiran automaticamente.
     set /p "INCLUDE_CHANGES=Deseas incluir TODOS los cambios con git add --all? (S/N): "
-    if /i not "%INCLUDE_CHANGES%"=="S" (
+    if /i not "!INCLUDE_CHANGES!"=="S" (
         echo [INFO] Operacion cancelada. No se creo la rama.
         pause
         exit /b 0
     )
     set /p "COMMIT_MSG=Mensaje del commit: "
-    if "%COMMIT_MSG%"=="" (
+    if "!COMMIT_MSG!"=="" (
         echo [ERROR] El mensaje del commit no puede estar vacio.
         pause
         exit /b 1
@@ -79,7 +79,7 @@ if "%HAS_CHANGES%"=="1" (
         pause
         exit /b 1
     )
-    git commit -m "%COMMIT_MSG%"
+    git commit -m "!COMMIT_MSG!"
     if errorlevel 1 (
         echo [ERROR] La rama fue creada, pero no se pudo crear el commit.
         pause
