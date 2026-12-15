@@ -492,6 +492,7 @@ class HookProiectumWindow(QMainWindow):
                 repository_path,
                 selected.number,
             )
+            update_result = self.git_service.pull_ff_only(repository_path)
             repository["pull_request"] = current.to_dict()
             if not self._save_repositories():
                 QMessageBox.warning(
@@ -501,11 +502,23 @@ class HookProiectumWindow(QMainWindow):
                     "pero no se pudo guardar su asociación en la configuración.",
                 )
             self.refresh_table(select_path=repository_path)
+
+            if not update_result.ok:
+                detail = update_result.stderr.strip() or update_result.stdout.strip()
+                QMessageBox.warning(
+                    self,
+                    "Pull Request obtenido parcialmente",
+                    f"Se obtuvo la rama del PR #{current.number}, pero no se pudo "
+                    "actualizar por fast-forward. No se forzaron ni descartaron "
+                    f"commits locales.\\n\\n{detail}",
+                )
+                return
+
             QMessageBox.information(
                 self,
                 "Pull Request obtenido",
-                f"Pull Request #{current.number} obtenido correctamente.\n\n"
-                f"Rama local: {current.head_branch}\n"
+                f"Pull Request #{current.number} obtenido y actualizado.\\n\\n"
+                f"Rama local: {current.head_branch}\\n"
                 f"Título: {current.title}",
             )
         except (OSError, RuntimeError, ValueError, FileNotFoundError) as error:
