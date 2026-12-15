@@ -33,6 +33,7 @@ from hookproiectum.ui.artifact_manager_dialog import ArtifactManagerDialog
 from hookproiectum.ui.create_branch_pr_dialog import CreateBranchPullRequestDialog
 from hookproiectum.ui.create_issue_dialog import CreateIssueDialog
 from hookproiectum.ui.pull_request_dialog import PullRequestDialog
+from hookproiectum.ui.pyqt_interface_dialog import PyQtInterfaceDialog
 from hookproiectum.ui.repository_tree_dialog import RepositoryTreeDialog
 from hookproiectum.ui.script_runner_dialog import ScriptRunnerDialog
 
@@ -219,9 +220,9 @@ class HookProiectumWindow(QMainWindow):
             (
                 "pyqt_interfaces",
                 "Obtener interfaces de PyQt",
-                "Localizar y visualizar interfaces PyQt del repositorio.",
+                "Seleccionar un archivo Python y visualizar las capturas de sus clases QWidget/QDialog.",
                 False,
-                None,
+                self.show_pyqt_interfaces,
             ),
         ]
 
@@ -555,6 +556,52 @@ class HookProiectumWindow(QMainWindow):
             dialog.exec()
         except (OSError, RuntimeError, ValueError) as error:
             self._show_operation_error("Vista de árbol", error)
+
+    def show_pyqt_interfaces(self) -> None:
+        """Selecciona un archivo Python del repositorio y abre sus interfaces."""
+        repository_path = self._selected_repository_folder()
+        if repository_path is None:
+            return
+
+        file_path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Seleccionar archivo Python con interfaces PyQt",
+            repository_path,
+            "Archivos Python (*.py *.pyw)",
+        )
+        if not file_path:
+            return
+
+        repository_root = Path(repository_path).resolve()
+        selected_file = Path(file_path).resolve()
+        try:
+            selected_file.relative_to(repository_root)
+        except ValueError:
+            QMessageBox.warning(
+                self,
+                "Archivo fuera del repositorio",
+                "Selecciona un archivo que esté dentro de la carpeta del "
+                "repositorio activo.",
+            )
+            return
+
+        if selected_file.suffix.lower() not in {".py", ".pyw"}:
+            QMessageBox.warning(
+                self,
+                "Archivo no válido",
+                "La vista de interfaces solo admite archivos .py y .pyw.",
+            )
+            return
+
+        try:
+            dialog = PyQtInterfaceDialog(
+                str(repository_root),
+                str(selected_file),
+                self,
+            )
+            dialog.exec()
+        except (OSError, RuntimeError, ValueError) as error:
+            self._show_operation_error("Interfaces PyQt", error)
 
     # ------------------------------------------------------------------
     # Pull Requests

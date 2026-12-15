@@ -90,7 +90,8 @@ hookproiectum/
     ├── artifact_download_dialog.py     # Descarga de artefactos
     ├── artifact_manager_dialog.py      # Archivos locales y publicación de Releases
     ├── create_issue_dialog.py          # Formulario para Issues
-    └── repository_tree_dialog.py       # Árbol, conteos y copia al portapapeles
+    ├── repository_tree_dialog.py       # Árbol, conteos y copia al portapapeles
+    └── pyqt_interface_dialog.py        # Capturas de QWidget/QDialog
 ```
 
 La ventana principal conserva `app.py` como punto de entrada. Los scripts de
@@ -110,7 +111,7 @@ La ventana principal se organiza en tres áreas:
 - **Tabla central:** Nombre, Ruta, Rama y Pull Request. Las cuatro columnas distribuyen el ancho disponible por igual.
 - **Toolbar inferior:** acciones contextuales para Pull Requests, artefactos, Issues, explorador de archivos, vista de árbol e interfaces PyQt.
 
-Las acciones de Pull Request, descarga de artefactos, gestión de Releases, creación de Issues, explorador y vista de árbol están conectadas. La acción pendiente es la localización y visualización de interfaces PyQt. La fusión de PR depende de que el repositorio seleccionado tenga un Pull Request abierto asociado.
+Todas las acciones de la toolbar inferior están conectadas: Pull Requests, artefactos y Releases, Issues, explorador, vista de árbol e interfaces PyQt. La fusión de PR depende de que el repositorio seleccionado tenga un Pull Request abierto asociado.
 
 El ejecutor general de scripts se conserva como diálogo independiente en **Herramientas → Ejecutar script...**, utilizando la carpeta scripts/ y el repositorio seleccionado como directorio de trabajo.
 
@@ -179,3 +180,13 @@ Los scripts independientes también usan los nuevos criterios: `git-get_artifact
 - El conteo de líneas conserva la lista de extensiones del visor heredado. Los enlaces simbólicos se muestran como elementos y no se recorren.
 - **Copiar árbol** coloca la representación textual completa y la ruta inspeccionada en el portapapeles. Expandir y contraer solo afecta la visualización.
 - scripts/tree_viewer.py y scripts/git-crear_issue.py permanecen disponibles para su ejecución independiente desde el ejecutor de scripts.
+
+
+## Visor de interfaces PyQt
+
+- Obtener interfaces de PyQt abre un selector de archivos limitado a la carpeta del repositorio activo y a extensiones .py / .pyw.
+- El archivo seleccionado se importa y se buscan las clases QWidget y QDialog definidas en ese módulo.
+- Se genera una captura en memoria por cada clase y se muestra en una pestaña independiente. Las capturas se escalan conservando la proporción, sin crear PNG temporales en disco.
+- Las clases que no puedan instanciarse muestran su error en una pestaña individual. Los módulos sin interfaces muestran un aviso dentro del visor.
+- Recargar interfaces vuelve a importar el archivo y actualiza las capturas. Cerrar el visor retira el módulo temporal de sys.modules y las rutas temporales añadidas a sys.path.
+- La importación ejecuta el código del archivo seleccionado y los constructores de las clases capturadas. Solo debe seleccionarse código de confianza. El visor no ejecuta automáticamente todos los archivos Python del repositorio.
