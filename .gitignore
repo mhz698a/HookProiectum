@@ -1,2 +1,5 @@
 __docs__/
 __sandbox__/
+__pycache__/
+*.py[cod]
+*$py.class
