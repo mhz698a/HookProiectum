@@ -39,6 +39,14 @@ class GitService:
         )
         return f"(detached: {detached.stdout.strip()})" if detached.ok else None
 
+    def head_commit_sha(self, repository_path: str | os.PathLike[str]) -> str | None:
+        result = run_command(
+            ["git", "rev-parse", "HEAD"],
+            cwd=repository_path,
+            timeout=10,
+        )
+        return result.stdout.strip() or None if result.ok else None
+
     def origin_url(self, repository_path: str | os.PathLike[str]) -> str | None:
         result = run_command(
             ["git", "remote", "get-url", "origin"],
