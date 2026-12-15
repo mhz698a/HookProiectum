@@ -88,7 +88,7 @@ echo.
 echo [3/3] Enviando %RAMA_ACTUAL% a origin...
 git push --set-upstream origin "%RAMA_ACTUAL%"
 if errorlevel 1 (
-    echo [ERROR] El commit se creo (%COMMIT_SHA%), pero el push fallo.
+    echo [ERROR] El commit se creo [%COMMIT_SHA%], pero el push fallo.
     echo Revisa la autenticacion, permisos y proteccion de la rama.
     goto :failed
 )
