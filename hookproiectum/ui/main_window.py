@@ -494,7 +494,14 @@ class HookProiectumWindow(QMainWindow):
                 repository_path,
                 selected.number,
             )
-            update_result = self.git_service.pull_ff_only(repository_path)
+            update_results = self.git_service.update_from_pull_request(
+                repository_path,
+                selected.number,
+            )
+            update_failure = next(
+                (result for result in update_results if not result.ok),
+                None,
+            )
             repository["pull_request"] = current.to_dict()
             if not self._save_repositories():
                 QMessageBox.warning(
@@ -505,8 +512,8 @@ class HookProiectumWindow(QMainWindow):
                 )
             self.refresh_table(select_path=repository_path)
 
-            if not update_result.ok:
-                detail = update_result.stderr.strip() or update_result.stdout.strip()
+            if update_failure is not None:
+                detail = update_failure.stderr.strip() or update_failure.stdout.strip()
                 QMessageBox.warning(
                     self,
                     "Pull Request obtenido parcialmente",
