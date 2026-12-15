@@ -13,6 +13,18 @@ repositorios locales y ejecutar scripts auxiliares desde una ventana grafica.
 - Apertura de los scripts en una consola CMD independiente.
 - Configuracion persistente en
   `%APPDATA%\HookProiectum\repos_config.json`.
+- Utilidades para Git y GitHub:
+  - Crear, obtener y actualizar Pull Requests.
+  - Crear ramas, confirmar cambios y ejecutar `push`.
+  - Fusionar Pull Requests y volver a la rama `main`.
+  - Descargar artefactos de GitHub Actions.
+  - Crear issues etiquetados con GitHub CLI.
+  - Publicar releases con instaladores `.exe`.
+  - Generar una vista de arbol del directorio y contar las lineas de los archivos.
+  - Mostrar interfaces PyQt como capturas.
+  - Activar o desactivar Pylance en VS Code.
+
+Este programa esta desarrollado con Python, PyQt6 y GitHub CLI (`gh`).
 
 ## Requisitos
 
