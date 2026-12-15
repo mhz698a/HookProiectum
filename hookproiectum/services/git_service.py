@@ -1,4 +1,4 @@
-"""Operaciones informativas de Git sobre un repositorio local."""
+"""Operaciones Git locales sobre repositorios registrados."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from hookproiectum.core.command_runner import CommandResult, run_command
 
 
 class GitService:
-    """Encapsula las consultas Git comunes de la aplicación."""
+    """Encapsula consultas y operaciones Git con un directorio explícito."""
 
     def is_repository(self, repository_path: str | os.PathLike[str]) -> bool:
         result = run_command(
@@ -47,6 +47,161 @@ class GitService:
         )
         return result.stdout.strip() or None if result.ok else None
 
+    def status_porcelain(self, repository_path: str | os.PathLike[str]) -> str:
+        result = self.run(
+            repository_path,
+            ["status", "--porcelain", "--untracked-files=all"],
+            timeout=20,
+        )
+        if not result.ok:
+            raise RuntimeError(self._error_text("No se pudo consultar el estado de Git.", result))
+        return result.stdout
+
+    def has_uncommitted_changes(self, repository_path: str | os.PathLike[str]) -> bool:
+        return bool(self.status_porcelain(repository_path).strip())
+
+    def validate_branch_name(
+        self,
+        repository_path: str | os.PathLike[str],
+        branch_name: str,
+    ) -> None:
+        result = self.run(
+            repository_path,
+            ["check-ref-format", "--branch", branch_name],
+            timeout=10,
+        )
+        if not result.ok:
+            raise ValueError(
+                result.stderr.strip()
+                or f"El nombre de rama no es válido: {branch_name}"
+            )
+
+    def branch_exists(
+        self,
+        repository_path: str | os.PathLike[str],
+        branch_name: str,
+    ) -> bool:
+        result = self.run(
+            repository_path,
+            ["show-ref", "--verify", "--quiet", f"refs/heads/{branch_name}"],
+            timeout=10,
+        )
+        return result.ok
+
+    def create_branch(
+        self,
+        repository_path: str | os.PathLike[str],
+        branch_name: str,
+    ) -> CommandResult:
+        return self.run(
+            repository_path,
+            ["checkout", "-b", branch_name],
+            timeout=30,
+        )
+
+    def stage_all(self, repository_path: str | os.PathLike[str]) -> CommandResult:
+        return self.run(repository_path, ["add", "--all"], timeout=60)
+
+    def commit(
+        self,
+        repository_path: str | os.PathLike[str],
+        message: str,
+    ) -> CommandResult:
+        return self.run(
+            repository_path,
+            ["commit", "-m", message],
+            timeout=120,
+        )
+
+    def push_upstream(
+        self,
+        repository_path: str | os.PathLike[str],
+        branch_name: str,
+    ) -> CommandResult:
+        return self.run(
+            repository_path,
+            ["push", "--set-upstream", "origin", branch_name],
+            timeout=300,
+        )
+
+    def fetch_origin(
+        self,
+        repository_path: str | os.PathLike[str],
+        *,
+        prune: bool = True,
+    ) -> CommandResult:
+        arguments = ["fetch", "origin"]
+        if prune:
+            arguments.append("--prune")
+        return self.run(repository_path, arguments, timeout=300)
+
+    def pull_ff_only(
+        self,
+        repository_path: str | os.PathLike[str],
+        branch_name: str | None = None,
+    ) -> CommandResult:
+        branch = branch_name or self.current_branch(repository_path)
+        if not branch:
+            raise RuntimeError("No se pudo determinar la rama local para actualizar.")
+        return self.run(
+            repository_path,
+            ["pull", "--ff-only", "origin", branch],
+            timeout=300,
+        )
+
+    def switch_to_remote_branch(
+        self,
+        repository_path: str | os.PathLike[str],
+        branch_name: str,
+    ) -> CommandResult:
+        if self.branch_exists(repository_path, branch_name):
+            return self.run(
+                repository_path,
+                ["checkout", branch_name],
+                timeout=30,
+            )
+        return self.run(
+            repository_path,
+            ["checkout", "--track", "-b", branch_name, f"origin/{branch_name}"],
+            timeout=30,
+        )
+
+    def return_to_base_branch(
+        self,
+        repository_path: str | os.PathLike[str],
+        base_branch: str,
+    ) -> list[CommandResult]:
+        """Actualiza la rama base mediante fast-forward, sin resetear cambios."""
+        fetch_result = self.fetch_origin(repository_path, prune=True)
+        if not fetch_result.ok:
+            return [fetch_result]
+
+        checkout_result = self.switch_to_remote_branch(repository_path, base_branch)
+        if not checkout_result.ok:
+            return [fetch_result, checkout_result]
+
+        pull_result = self.pull_ff_only(repository_path, base_branch)
+        return [fetch_result, checkout_result, pull_result]
+
+    def delete_merged_local_branch(
+        self,
+        repository_path: str | os.PathLike[str],
+        branch_name: str,
+    ) -> CommandResult:
+        current = self.current_branch(repository_path)
+        if current == branch_name:
+            return CommandResult(
+                command=("git", "branch", "-d", branch_name),
+                cwd=os.fspath(Path(repository_path).resolve()),
+                returncode=1,
+                stderr="No se puede eliminar la rama que sigue activa.",
+            )
+        return self.run(
+            repository_path,
+            ["branch", "-d", branch_name],
+            timeout=30,
+        )
+
     def run(
         self,
         repository_path: str | os.PathLike[str],
@@ -54,5 +209,12 @@ class GitService:
         *,
         timeout: float | None = 60,
     ) -> CommandResult:
-        """Punto de entrada común para operaciones Git posteriores."""
+        """Punto de entrada común para operaciones Git."""
         return run_command(["git", *arguments], cwd=Path(repository_path), timeout=timeout)
+
+    @staticmethod
+    def _error_text(prefix: str, result: CommandResult) -> str:
+        detail = result.stderr.strip() or result.stdout.strip()
+        if result.timed_out:
+            detail = detail or "El comando excedió el tiempo de espera."
+        return f"{prefix}\n{detail}" if detail else prefix
