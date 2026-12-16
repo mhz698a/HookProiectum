@@ -143,6 +143,29 @@ class GitService:
             raise RuntimeError(f"No se pudo abrir CMD: {error}") from error
         return "CMD"
 
+    def open_command_prompt(
+        self,
+        repository_path: str | os.PathLike[str],
+    ) -> str:
+        """Abre CMD con el directorio actual en la carpeta del repositorio."""
+        if os.name != "nt":
+            raise RuntimeError("Abrir CMD está disponible únicamente en Windows.")
+
+        working_directory = Path(repository_path).expanduser().resolve()
+        if not working_directory.is_dir():
+            raise ValueError(f"La carpeta del repositorio no existe: {working_directory}")
+
+        command_shell = os.environ.get("COMSPEC", "cmd.exe")
+        try:
+            subprocess.Popen(
+                [command_shell, "/d", "/k"],
+                cwd=working_directory,
+                creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0),
+            )
+        except OSError as error:
+            raise RuntimeError(f"No se pudo abrir CMD: {error}") from error
+        return "CMD"
+
     def open_return_to_base_terminal(
         self,
         repository_path: str | os.PathLike[str],

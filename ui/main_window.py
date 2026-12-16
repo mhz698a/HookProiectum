@@ -16,6 +16,7 @@ from PyQt6.QtWidgets import (
     QFileDialog,
     QHeaderView,
     QMainWindow,
+    QMenu,
     QMessageBox,
     QTableWidget,
     QTableWidgetItem,
@@ -174,10 +175,27 @@ class HookProiectumWindow(QMainWindow):
         )
         self.repository_table.setShowGrid(True)
         self.repository_table.setSortingEnabled(False)
+        self.repository_table.setContextMenuPolicy(
+            Qt.ContextMenuPolicy.CustomContextMenu
+        )
+        self.repository_table.customContextMenuRequested.connect(
+            self._show_repository_context_menu
+        )
         self.repository_table.itemSelectionChanged.connect(
             self._on_repository_selection_changed
         )
         self.setCentralWidget(self.repository_table)
+
+    def _show_repository_context_menu(self, position) -> None:
+        """Muestra las mismas acciones de la toolbar inferior para la fila."""
+        item = self.repository_table.itemAt(position)
+        if item is None:
+            return
+
+        self.repository_table.selectRow(item.row())
+        menu = QMenu(self)
+        menu.addActions(list(self.repository_actions.values()))
+        menu.exec(self.repository_table.viewport().mapToGlobal(position))
 
     def _build_top_toolbar(self) -> None:
         toolbar = QToolBar("Repositorio")
@@ -303,8 +321,8 @@ class HookProiectumWindow(QMainWindow):
             ),
             (
                 "merge_pr",
-                "Fusionar Pull Request y volver a Main",
-                "Fusionar el PR asociado y actualizar la rama base local.",
+                "Fusionar Pull Request y volver a rama base",
+                "Abrir CMD y ejecutar el merge del PR y la actualización de su rama base.",
                 True,
                 self.merge_selected_pull_request,
             ),
@@ -335,6 +353,13 @@ class HookProiectumWindow(QMainWindow):
                 "Abrir la carpeta del repositorio en el Explorador de Windows.",
                 False,
                 self.open_repository_explorer,
+            ),
+            (
+                "open_cmd",
+                "Abrir CMD",
+                "Abrir una consola CMD directamente en la carpeta del repositorio seleccionado.",
+                False,
+                self.open_command_prompt,
             ),
             (
                 "tree_view",
@@ -461,7 +486,6 @@ class HookProiectumWindow(QMainWindow):
                 is_git = git_service.is_repository(path)
                 if is_git:
                     branch = git_service.current_branch(path) or ""
-                    previous = repository.get("pull_request")
                     pull_request = None
                     detection_error = None
 
@@ -470,18 +494,6 @@ class HookProiectumWindow(QMainWindow):
                             pull_request = pull_request_service.find_for_branch(path, branch)
                         except (OSError, RuntimeError, ValueError, FileNotFoundError) as error:
                             detection_error = error
-
-                    if (
-                        pull_request is None
-                        and isinstance(previous, dict)
-                        and previous.get("number")
-                    ):
-                        try:
-                            pull_request = pull_request_service.get(
-                                path, int(previous["number"])
-                            )
-                        except (OSError, RuntimeError, ValueError, FileNotFoundError) as error:
-                            detection_error = detection_error or error
 
                     if pull_request is not None:
                         pull_request_data = pull_request.to_dict()
@@ -632,6 +644,12 @@ class HookProiectumWindow(QMainWindow):
                     repository["pull_request"] = pull_request_data
                     updated += 1
                     modified = True
+            elif result.get("is_git") and not result.get("error") and isinstance(previous, dict):
+                # La rama activa ya no tiene un PR asociado. No conservar el PR
+                # de una rama anterior (por ejemplo, al volver a main).
+                repository.pop("pull_request", None)
+                updated += 1
+                modified = True
 
             if result.get("error"):
                 errors.append(f"{result['name']}: {result['error']}")
@@ -727,6 +745,13 @@ class HookProiectumWindow(QMainWindow):
                 branch = str(scan_data.get("branch") or "No disponible")
 
             pr_data = repository.get("pull_request")
+            current_branch = str(scan_data.get("branch") or "") if scan_data else ""
+            if (
+                isinstance(pr_data, dict)
+                and current_branch != str(pr_data.get("head_branch") or "")
+            ):
+                pr_data = None
+
             if isinstance(pr_data, dict) and pr_data.get("number"):
                 pr_number = pr_data.get("number")
                 pr_state = str(pr_data.get("state") or "OPEN").upper()
@@ -799,6 +824,15 @@ class HookProiectumWindow(QMainWindow):
         pr_data = repository.get("pull_request")
         if not isinstance(pr_data, dict):
             return None
+
+        repository_path = os.path.normcase(
+            os.path.normpath(str(repository.get("ruta", "")))
+        )
+        scan_data = self._repository_branch_cache.get(repository_path)
+        active_branch = str(scan_data.get("branch") or "") if scan_data else ""
+        if not active_branch or active_branch != str(pr_data.get("head_branch") or ""):
+            return None
+
         if str(pr_data.get("state") or "OPEN").upper() != "OPEN":
             return None
         try:
@@ -1059,6 +1093,17 @@ class HookProiectumWindow(QMainWindow):
                 "Windows no pudo abrir la carpeta seleccionada.\n\n"
                 f"{repository_path}",
             )
+
+    def open_command_prompt(self) -> None:
+        """Abre CMD con el directorio de trabajo en el repositorio seleccionado."""
+        repository_path = self._selected_repository_path()
+        if repository_path is None:
+            return
+
+        try:
+            self.git_service.open_command_prompt(repository_path)
+        except (OSError, RuntimeError, ValueError, FileNotFoundError) as error:
+            self._show_operation_error("Abrir CMD", error)
 
     def show_repository_tree(self) -> None:
         """Muestra el árbol, los conteos y la acción para copiar el resultado."""
@@ -1332,44 +1377,50 @@ class HookProiectumWindow(QMainWindow):
         )
 
     def merge_selected_pull_request(self) -> None:
-        """Fusiona el PR asociado y regresa a la rama principal del repositorio."""
+        """Abre CMD inmediatamente para fusionar el PR y actualizar la rama base."""
         repository = self._selected_repository()
         repository_path = self._selected_repository_path()
         number = self._selected_pull_request()
         if repository is None or repository_path is None or number is None:
             return
 
-        try:
-            if self.git_service.has_uncommitted_changes(repository_path):
-                QMessageBox.warning(
-                    self,
-                    "Cambios locales pendientes",
-                    "No se puede regresar a la rama principal mientras existan "
-                    "cambios locales sin confirmar. Guarda o confirma esos "
-                    "cambios antes de fusionar.",
-                )
-                return
-            pull_request = self.pull_request_service.get(repository_path, number)
-            default_branch = self.pull_request_service.default_branch(repository_path)
-        except (OSError, RuntimeError, ValueError, FileNotFoundError) as error:
-            self._show_operation_error("Fusionar Pull Request", error)
+        if self.git_service.has_uncommitted_changes(repository_path):
+            QMessageBox.warning(
+                self,
+                "Cambios locales pendientes",
+                "No se puede fusionar el Pull Request mientras existan cambios "
+                "locales sin confirmar. Guarda o confirma esos cambios antes "
+                "de continuar.",
+            )
             return
 
+        pull_request = repository.get("pull_request")
+        if not isinstance(pull_request, dict):
+            QMessageBox.warning(
+                self,
+                "Pull Request no disponible",
+                "No se encontró la asociación del Pull Request con la rama activa. "
+                "Actualiza la lista de repositorios.",
+            )
+            return
+
+        title = str(pull_request.get("title") or "(Sin título)")
+        head_branch = str(pull_request.get("head_branch") or "")
+        base_branch = str(pull_request.get("base_branch") or "rama base")
         draft_notice = (
-            "El PR es Draft y se marcará como listo para revisión antes del merge.\n\n"
-            if pull_request.is_draft
+            "El PR es Draft y CMD lo marcará como listo antes de fusionarlo.\n\n"
+            if pull_request.get("is_draft")
             else ""
         )
         answer = QMessageBox.question(
             self,
             "Fusionar Pull Request",
             f"¿Fusionar el Pull Request #{number}?\n\n"
-            f"{pull_request.title}\n"
-            f"{pull_request.head_branch} → {pull_request.base_branch}\n\n"
+            f"{title}\n"
+            f"{head_branch} → {base_branch}\n\n"
             f"{draft_notice}"
-            f"Después se regresará a la rama principal '{default_branch}' y se "
-            "actualizará mediante fast-forward. GitHub recibirá la solicitud "
-            "de eliminar la rama local y remota.",
+            "Después del merge, CMD actualizará la rama base mediante "
+            "fetch, checkout y pull --ff-only.",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
@@ -1377,64 +1428,11 @@ class HookProiectumWindow(QMainWindow):
             return
 
         try:
-            merged_pr = self.pull_request_service.merge(repository_path, number)
+            # La terminal se abre antes de iniciar cualquier operación de merge.
+            # El script realiza allí el merge completo y mantiene CMD visible.
+            self.pull_request_service.open_merge_terminal(repository_path, number)
         except (OSError, RuntimeError, ValueError, FileNotFoundError) as error:
             self._show_operation_error("Fusionar Pull Request", error)
-            return
-
-        confirmed_merged = merged_pr.state == "MERGED" or bool(merged_pr.merged_at)
-        try:
-            self.git_service.open_return_to_base_terminal(
-                repository_path,
-                default_branch,
-            )
-            return_terminal_error = None
-        except (OSError, RuntimeError, ValueError, FileNotFoundError) as error:
-            return_terminal_error = str(error)
-        stored_state = (
-            "MERGED"
-            if confirmed_merged
-            else "MERGE_PENDING"
-            if merged_pr.state == "OPEN"
-            else merged_pr.state
-        )
-        repository["pull_request"] = {
-            **merged_pr.to_dict(),
-            "state": stored_state,
-        }
-        self._save_repositories()
-        self.refresh_table(select_path=repository_path)
-
-        if return_terminal_error:
-            QMessageBox.warning(
-                self,
-                "Pull Request procesado",
-                f"El PR #{number} fue procesado, pero no se pudo abrir CMD "
-                f"para regresar a '{default_branch}'.\n\n"
-                f"{return_terminal_error}\n\nLa asociación del PR quedó conservada.",
-            )
-            return
-
-        if not confirmed_merged:
-            QMessageBox.information(
-                self,
-                "Merge pendiente",
-                f"GitHub aceptó la operación del PR #{number}, pero todavía "
-                "aparece abierto. Puede estar esperando una merge queue o "
-                "la finalización de requisitos del repositorio. No se marcará "
-                "como fusionado hasta que GitHub confirme ese estado.\n\n"
-                f"Se abrió CMD para actualizar la rama '{default_branch}' y mostrar "
-                "el resultado de cada comando.",
-            )
-            return
-
-        QMessageBox.information(
-            self,
-            "Pull Request fusionado",
-            f"Pull Request #{number} fusionado correctamente.\n\n"
-            f"Se abrió CMD para regresar a '{default_branch}' y mostrar el "
-            "resultado de fetch, checkout y pull.",
-        )
 
     # ------------------------------------------------------------------
     # Artefactos y Releases
