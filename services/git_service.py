@@ -69,6 +69,101 @@ class GitService:
     def has_uncommitted_changes(self, repository_path: str | os.PathLike[str]) -> bool:
         return bool(self.status_porcelain(repository_path).strip())
 
+    def branch_sync_status(
+        self,
+        repository_path: str | os.PathLike[str],
+        branch_name: str,
+    ) -> dict[str, object]:
+        """Calcula commits por subir/bajar respecto al upstream de la rama actual."""
+        if not branch_name or branch_name.startswith("(detached:"):
+            return {
+                "state": "not_applicable",
+                "message": "HEAD no está asociado a una rama local.",
+            }
+
+        if self.current_branch(repository_path) != branch_name:
+            return {
+                "state": "error",
+                "message": "La rama activa cambió mientras se consultaba su sincronización.",
+            }
+
+        upstream_result = self.run(
+            repository_path,
+            ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"],
+            timeout=15,
+        )
+        if not upstream_result.ok:
+            return {
+                "state": "no_upstream",
+                "message": f"La rama '{branch_name}' no tiene una rama upstream configurada.",
+            }
+
+        upstream = upstream_result.stdout.strip()
+        remote_result = self.run(
+            repository_path,
+            ["config", "--get", f"branch.{branch_name}.remote"],
+            timeout=15,
+        )
+        if not remote_result.ok or not remote_result.stdout.strip():
+            return {
+                "state": "error",
+                "upstream": upstream,
+                "message": "No se pudo identificar el remoto de la rama upstream.",
+            }
+
+        remote_name = remote_result.stdout.strip()
+        if remote_name != ".":
+            fetch_result = self.run(
+                repository_path,
+                ["fetch", "--quiet", remote_name],
+                timeout=180,
+            )
+            if not fetch_result.ok:
+                detail = fetch_result.stderr.strip() or fetch_result.stdout.strip()
+                return {
+                    "state": "error",
+                    "upstream": upstream,
+                    "message": f"No se pudo actualizar la referencia remota. {detail}".strip(),
+                }
+
+        if self.current_branch(repository_path) != branch_name:
+            return {
+                "state": "error",
+                "upstream": upstream,
+                "message": "La rama activa cambió durante la consulta de sincronización.",
+            }
+
+        count_result = self.run(
+            repository_path,
+            ["rev-list", "--left-right", "--count", f"HEAD...{upstream}"],
+            timeout=30,
+        )
+        if not count_result.ok:
+            detail = count_result.stderr.strip() or count_result.stdout.strip()
+            return {
+                "state": "error",
+                "upstream": upstream,
+                "message": f"No se pudo comparar con '{upstream}'. {detail}".strip(),
+            }
+
+        try:
+            ahead_text, behind_text = count_result.stdout.strip().split()
+            ahead = int(ahead_text)
+            behind = int(behind_text)
+        except (ValueError, TypeError):
+            return {
+                "state": "error",
+                "upstream": upstream,
+                "message": "Git devolvió un conteo de divergencia inválido.",
+            }
+
+        return {
+            "state": "available",
+            "upstream": upstream,
+            "ahead": ahead,
+            "behind": behind,
+        }
+
     def validate_branch_name(
         self,
         repository_path: str | os.PathLike[str],

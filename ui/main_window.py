@@ -148,10 +148,17 @@ class HookProiectumWindow(QMainWindow):
     # ------------------------------------------------------------------
 
     def _build_table(self) -> None:
-        self.repository_table = QTableWidget(0, 5, self)
+        self.repository_table = QTableWidget(0, 6, self)
         self.repository_table.setObjectName("repositoryTable")
         self.repository_table.setHorizontalHeaderLabels(
-            ["Nombre", "Ruta", "Rama", "Pull Request", "Ejecutable asignado"]
+            [
+                "Nombre",
+                "Ruta",
+                "Rama",
+                "Pendiente Push / Pull",
+                "Pull Request",
+                "Ejecutable asignado",
+            ]
         )
 
         header = self.repository_table.horizontalHeader()
@@ -479,6 +486,7 @@ class HookProiectumWindow(QMainWindow):
             exists = bool(path) and os.path.isdir(path)
             is_git = False
             branch = ""
+            branch_sync_data = {"state": "not_available"}
             pull_request_data = None
             error_text = ""
 
@@ -486,6 +494,7 @@ class HookProiectumWindow(QMainWindow):
                 is_git = git_service.is_repository(path)
                 if is_git:
                     branch = git_service.current_branch(path) or ""
+                    branch_sync_data = git_service.branch_sync_status(path, branch)
                     pull_request = None
                     detection_error = None
 
@@ -507,6 +516,7 @@ class HookProiectumWindow(QMainWindow):
                     "exists": exists,
                     "is_git": is_git,
                     "branch": branch,
+                    "branch_sync": branch_sync_data,
                     "pull_request": pull_request_data,
                     "error": error_text,
                     "name": str(repository.get("nombre") or Path(path).name),
@@ -654,6 +664,13 @@ class HookProiectumWindow(QMainWindow):
             if result.get("error"):
                 errors.append(f"{result['name']}: {result['error']}")
 
+            branch_sync = result.get("branch_sync")
+            if isinstance(branch_sync, dict) and branch_sync.get("state") == "error":
+                errors.append(
+                    f"{result['name']} (sincronización): "
+                    f"{branch_sync.get('message') or 'No se pudo comparar con upstream.'}"
+                )
+
         if modified:
             self._save_repositories()
 
@@ -744,6 +761,53 @@ class HookProiectumWindow(QMainWindow):
             else:
                 branch = str(scan_data.get("branch") or "No disponible")
 
+            sync_data = scan_data.get("branch_sync") if scan_data else None
+            if not path_exists or not scan_data:
+                sync_text = "Consultando..." if path_exists else "—"
+                sync_tooltip = "Consultando la rama upstream." if path_exists else ""
+            elif not scan_data.get("is_git"):
+                sync_text = "—"
+                sync_tooltip = "La carpeta no contiene un repositorio Git."
+            elif not isinstance(sync_data, dict):
+                sync_text = "No disponible"
+                sync_tooltip = "No se pudo consultar la sincronización de la rama."
+            else:
+                sync_state = sync_data.get("state")
+                if sync_state == "available":
+                    ahead = int(sync_data.get("ahead", 0))
+                    behind = int(sync_data.get("behind", 0))
+                    if ahead and behind:
+                        sync_text = f"↑ {ahead} · ↓ {behind}"
+                    elif ahead:
+                        sync_text = f"↑ {ahead} por subir"
+                    elif behind:
+                        sync_text = f"↓ {behind} por bajar"
+                    else:
+                        sync_text = "Al día"
+                    upstream = str(sync_data.get("upstream") or "upstream")
+                    sync_tooltip = (
+                        f"Rama de seguimiento: {upstream}\n"
+                        f"Pendientes por subir: {ahead}\n"
+                        f"Pendientes por bajar: {behind}\n"
+                        "↑ indica commits locales que aún no están en el remoto.\n"
+                        "↓ indica commits del remoto que aún no están en la rama local."
+                    )
+                elif sync_state == "no_upstream":
+                    sync_text = "Sin upstream"
+                    sync_tooltip = str(
+                        sync_data.get("message")
+                        or "La rama no tiene una rama remota de seguimiento configurada."
+                    )
+                elif sync_state == "not_applicable":
+                    sync_text = "No aplica"
+                    sync_tooltip = str(sync_data.get("message") or "")
+                elif sync_state == "error":
+                    sync_text = "No disponible"
+                    sync_tooltip = str(sync_data.get("message") or "Error al consultar upstream.")
+                else:
+                    sync_text = "No disponible"
+                    sync_tooltip = "No se pudo determinar la sincronización de la rama."
+
             pr_data = repository.get("pull_request")
             current_branch = str(scan_data.get("branch") or "") if scan_data else ""
             if (
@@ -766,15 +830,24 @@ class HookProiectumWindow(QMainWindow):
                 pull_request = "—"
 
             assigned_script = str(repository.get("execution_script") or "").strip()
-            values = (name, path, branch, pull_request, assigned_script or "—")
+            values = (
+                name,
+                path,
+                branch,
+                sync_text,
+                pull_request,
+                assigned_script or "—",
+            )
             table.insertRow(row)
             for column, value in enumerate(values):
                 item = QTableWidgetItem(value)
-                if column in (2, 3):
+                if column in (2, 3, 4):
                     item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
                 if column == 1:
                     item.setToolTip(path)
-                elif column == 3 and isinstance(pr_data, dict):
+                elif column == 3:
+                    item.setToolTip(sync_tooltip)
+                elif column == 4 and isinstance(pr_data, dict):
                     item.setToolTip(
                         "\n".join(
                             part
@@ -786,7 +859,7 @@ class HookProiectumWindow(QMainWindow):
                             if part
                         )
                     )
-                elif column == 4 and assigned_script:
+                elif column == 5 and assigned_script:
                     item.setToolTip(assigned_script)
                 item.setData(Qt.ItemDataRole.UserRole, path)
                 table.setItem(row, column, item)
