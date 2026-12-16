@@ -1235,14 +1235,8 @@ class HookProiectumWindow(QMainWindow):
                 repository_path,
                 selected.number,
             )
-            repository["pull_request"] = selected.to_dict()
-            if not self._save_repositories():
-                QMessageBox.warning(
-                    self,
-                    "Actualización de Pull Request",
-                    f"Se abrió la terminal para el PR #{selected.number}, "
-                    "pero no se pudo guardar su asociación local.",
-                )
+            # La asociación se guarda cuando el escaneo confirme que el
+            # checkout dejó activa la rama head del PR seleccionado.
             self.refresh_table(select_path=repository_path)
 
             QMessageBox.information(
