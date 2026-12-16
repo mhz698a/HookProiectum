@@ -150,27 +150,9 @@ class PullRequestService:
         repository_path: str,
         branch_name: str,
     ) -> PullRequestInfo | None:
-        """Resuelve primero el PR vinculado a la rama actual y después usa el listado."""
+        """Devuelve un PR abierto cuyo headRefName coincide con la rama local."""
         if not branch_name or branch_name.startswith("(detached:"):
             return None
-
-        # gh pr view sin número consulta el PR asociado al contexto de la rama
-        # activa. Esto también reconoce ramas seleccionadas desde VS Code/GitHub PR.
-        current_result = self._gh(
-            repository_path,
-            ["pr", "view", "--json", self.PR_FIELDS],
-            timeout=45,
-        )
-        if current_result.ok:
-            try:
-                payload = json.loads(current_result.stdout)
-            except json.JSONDecodeError as error:
-                raise ValueError(
-                    "GitHub CLI devolvió información inválida para el Pull Request de la rama actual."
-                ) from error
-            if isinstance(payload, dict):
-                current_pull_request = self._from_payload(payload)
-                return current_pull_request
 
         result = self._gh(
             repository_path,
@@ -178,7 +160,7 @@ class PullRequestService:
                 "pr",
                 "list",
                 "--state",
-                "all",
+                "open",
                 "--head",
                 branch_name,
                 "--limit",
@@ -208,18 +190,11 @@ class PullRequestService:
             for item in payload
             if isinstance(item, dict)
             and str(item.get("headRefName") or "") == branch_name
+            and str(item.get("state") or "OPEN").upper() == "OPEN"
         ]
-        if matches:
-            open_matches = [item for item in matches if item.state == "OPEN"]
-            candidates = open_matches or matches
-            return max(candidates, key=lambda item: item.updated_at)
-
-        # En una rama base sin PR vinculado, solo se asocia automáticamente
-        # cuando existe exactamente un PR abierto en el repositorio.
-        open_pull_requests = self.list_open(repository_path)
-        if len(open_pull_requests) == 1:
-            return open_pull_requests[0]
-        return None
+        # Si una rama participa en más de un PR abierto, no elegir uno arbitrariamente:
+        # la interfaz permitirá seleccionarlo desde la lista completa del repositorio.
+        return matches[0] if len(matches) == 1 else None
 
     def open_update_terminal(
         self,
@@ -277,6 +252,41 @@ class PullRequestService:
                 f"No se pudo abrir una terminal de Windows para actualizar el PR: {error}"
             ) from error
         return "Símbolo del sistema"
+
+    def open_merge_terminal(
+        self,
+        repository_path: str,
+        number: int,
+    ) -> str:
+        """Abre CMD antes del merge y ejecuta el flujo completo en esa consola."""
+        if os.name != "nt":
+            raise RuntimeError("La fusión en CMD está disponible únicamente en Windows.")
+
+        working_directory = str(Path(repository_path).resolve())
+        script_path = Path(__file__).resolve().parents[1] / "scripts" / "git-merge-main.bat"
+        if not script_path.is_file():
+            raise FileNotFoundError(
+                f"No se encontró el script de merge: {script_path}"
+            )
+
+        command_shell = os.environ.get("COMSPEC", "cmd.exe")
+        command = [
+            command_shell,
+            "/d",
+            "/k",
+            "call",
+            str(script_path),
+            str(number),
+        ]
+        try:
+            subprocess.Popen(
+                command,
+                cwd=working_directory,
+                creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0),
+            )
+        except OSError as error:
+            raise RuntimeError(f"No se pudo abrir CMD para fusionar el PR: {error}") from error
+        return "CMD"
 
     def checkout(self, repository_path: str, number: int) -> PullRequestInfo:
         result = self._gh(
