@@ -71,6 +71,12 @@ echo [2/4] Fusionando el PR #%PR_NUMBER% hacia "%BASE_BRANCH%"...
 gh pr merge "%PR_NUMBER%" --merge --delete-branch
 if errorlevel 1 goto :failed
 
+for /f "delims=" %%s in ('gh pr view "%PR_NUMBER%" --json state --jq ".state"') do set "POST_MERGE_STATE=%%s"
+if "%POST_MERGE_STATE%"=="" (
+    echo [ERROR] No se pudo verificar el estado del PR despues del merge.
+    goto :failed
+)
+
 echo.
 echo [3/4] Actualizando referencias remotas...
 git fetch origin --prune
@@ -97,7 +103,12 @@ if errorlevel 1 (
 )
 
 echo.
-echo [OK] PR #%PR_NUMBER% fusionado correctamente.
+if /i "%POST_MERGE_STATE%"=="MERGED" (
+    echo [OK] PR #%PR_NUMBER% fusionado correctamente.
+) else (
+    echo [INFO] GitHub acepto la operacion, pero el PR sigue en estado "%POST_MERGE_STATE%".
+    echo Puede estar esperando una merge queue o la finalizacion de requisitos.
+)
 echo Rama activa: %BASE_BRANCH%.
 goto :finish
 

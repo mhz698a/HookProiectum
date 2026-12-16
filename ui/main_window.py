@@ -1378,7 +1378,13 @@ class HookProiectumWindow(QMainWindow):
         if repository is None or repository_path is None or number is None:
             return
 
-        if self.git_service.has_uncommitted_changes(repository_path):
+        try:
+            has_local_changes = self.git_service.has_uncommitted_changes(repository_path)
+        except (OSError, RuntimeError, ValueError, FileNotFoundError) as error:
+            self._show_operation_error("Fusionar Pull Request", error)
+            return
+
+        if has_local_changes:
             QMessageBox.warning(
                 self,
                 "Cambios locales pendientes",
