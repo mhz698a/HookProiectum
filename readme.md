@@ -1,5 +1,13 @@
 # HookProiectum
 
+   ╭───────╮
+   │  { }  │   _   _             _    ____            _           _
+   │   │   │  | | | | ___   ___ | | _|  _ \ _ __ ___ (_) ___  ___| |_ _   _ _ __ ___
+   │  ╭╯   │  | |_| |/ _ \ / _ \| |/ / |_) | '__/ _ \| |/ _ \/ __| __| | | | '_ ` _ \
+   │  ╰─╮  │  |  _  | (_) | (_) |   <|  __/| | | (_) | |  __/ (__| |_| |_| | | | | | |
+   ╰───────╯  |_| |_|\___/ \___/|_|\_\_|   |_|  \___// |\___|\___|\__|\__,_|_| |_| |_|
+                                                   |__/
+
 HookProiectum es una aplicación residente para Windows que administra repositorios locales y permanece disponible desde el área de notificación. Su ventana principal permanece oculta al iniciar; se abre maximizada desde el menú o el doble clic del icono de bandeja.
 
 ## Caracteristicas
