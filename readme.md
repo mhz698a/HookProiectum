@@ -1,4 +1,4 @@
-# HookProiectum
+# 🪝 HookProiectum
 
 ```text
   ╭─────╮   _   _             _    ____            _           _
