@@ -303,6 +303,13 @@ class HookProiectumWindow(QMainWindow):
                 self.refresh_selected_branch,
             ),
             (
+                "switch_branch",
+                "Cambiar de rama",
+                "Cambiar el checkout del repositorio a otra rama local. Requiere que no haya cambios locales sin confirmar.",
+                False,
+                self.switch_selected_branch,
+            ),
+            (
                 "view_changes_to_pull",
                 "Ver cambios por bajar",
                 "Abrir CMD y mostrar los commits y el diff pendientes por bajar en la rama activa.",
@@ -982,6 +989,7 @@ class HookProiectumWindow(QMainWindow):
         )
         for key in (
             "refresh_branch",
+            "switch_branch",
             "view_changes_to_pull",
             "view_changes_to_push",
         ):
@@ -1049,7 +1057,7 @@ class HookProiectumWindow(QMainWindow):
         return str(path.resolve())
 
     def _select_local_branch(self, repository_path: str, *, title: str) -> str | None:
-        """Permite elegir una rama local sin cambiar el checkout activo."""
+        """Permite elegir una rama local para la operación solicitada."""
         if (
             self._repository_refresh_worker is not None
             or self._branch_refresh_worker is not None
@@ -1087,6 +1095,65 @@ class HookProiectumWindow(QMainWindow):
             False,
         )
         return branch_name if accepted and branch_name else None
+
+    def switch_selected_branch(self) -> None:
+        """Cambia el checkout a la rama local elegida por el usuario."""
+        repository_path = self._selected_repository_path()
+        if repository_path is None:
+            return
+
+        branch_name = self._select_local_branch(
+            repository_path,
+            title="Cambiar de rama",
+        )
+        if branch_name is None:
+            return
+
+        try:
+            current_branch = self.git_service.current_branch(repository_path)
+            if current_branch == branch_name:
+                QMessageBox.information(
+                    self,
+                    "Cambiar de rama",
+                    f"La rama '{branch_name}' ya está activa.",
+                )
+                return
+
+            if self.git_service.has_uncommitted_changes(repository_path):
+                QMessageBox.warning(
+                    self,
+                    "Cambios locales pendientes",
+                    "No se puede cambiar de rama mientras existan cambios locales "
+                    "sin confirmar, incluidos archivos nuevos. Confirma los cambios "
+                    "o guárdalos antes de continuar.",
+                )
+                return
+
+            result = self.git_service.switch_to_remote_branch(
+                repository_path,
+                branch_name,
+            )
+            if not result.ok:
+                raise RuntimeError(
+                    self.git_service._error_text(
+                        f"No se pudo cambiar a la rama '{branch_name}'.",
+                        result,
+                    )
+                )
+        except (OSError, RuntimeError, ValueError, FileNotFoundError) as error:
+            self._show_operation_error("Cambiar de rama", error)
+            return
+
+        QMessageBox.information(
+            self,
+            "Cambiar de rama",
+            f"El repositorio ahora está en la rama '{branch_name}'.",
+        )
+        path_key = os.path.normcase(os.path.normpath(repository_path))
+        self.refresh_repositories(
+            show_summary=False,
+            repository_paths={path_key},
+        )
 
     def refresh_selected_branch(self) -> None:
         """Actualiza la rama local elegida sin hacer checkout."""
