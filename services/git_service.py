@@ -567,6 +567,45 @@ class GitService:
             raise RuntimeError(f"No se pudo abrir CMD: {error}") from error
         return "CMD"
 
+    def open_branch_sync_terminal(
+        self,
+        repository_path: str | os.PathLike[str],
+        direction: str,
+    ) -> str:
+        """Abre CMD y muestra las diferencias de la rama activa contra su upstream."""
+        if direction not in {"incoming", "outgoing"}:
+            raise ValueError("La dirección debe ser 'incoming' o 'outgoing'.")
+        if os.name != "nt":
+            raise RuntimeError("La comparación de sincronización en CMD está disponible solo en Windows.")
+
+        working_directory = Path(repository_path).expanduser().resolve()
+        if not self.is_repository(working_directory):
+            raise ValueError(
+                f"La carpeta seleccionada no contiene un repositorio Git: {working_directory}"
+            )
+
+        script_path = (
+            Path(__file__).resolve().parents[1]
+            / "scripts"
+            / "git-show-branch-sync-changes.bat"
+        )
+        if not script_path.is_file():
+            raise FileNotFoundError(
+                f"No se encontró el script para mostrar los cambios de sincronización: {script_path}"
+            )
+
+        command_shell = os.environ.get("COMSPEC", "cmd.exe")
+        command = [command_shell, "/d", "/k", "call", str(script_path), direction]
+        try:
+            subprocess.Popen(
+                command,
+                cwd=working_directory,
+                creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0),
+            )
+        except OSError as error:
+            raise RuntimeError(f"No se pudo abrir CMD: {error}") from error
+        return "CMD"
+
     def open_return_to_base_terminal(
         self,
         repository_path: str | os.PathLike[str],

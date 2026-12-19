@@ -38,7 +38,6 @@ from ui.artifact_download_dialog import ArtifactDownloadDialog
 from ui.artifact_manager_dialog import ArtifactManagerDialog
 from ui.create_branch_pr_dialog import CreateBranchPullRequestDialog
 from ui.create_issue_dialog import CreateIssueDialog
-from ui.git_branch_changes_dialog import GitBranchChangesDialog
 from ui.pull_request_dialog import PullRequestDialog
 from ui.pyqt_interface_dialog import PyQtInterfaceDialog
 from ui.repository_tree_dialog import RepositoryTreeDialog
@@ -77,8 +76,6 @@ class HookProiectumWindow(QMainWindow):
         self.repositories: list[dict[str, Any]] = []
         self._repository_branch_cache: dict[str, dict[str, Any]] = {}
         self._repository_refresh_worker: BackgroundTask | None = None
-        self._branch_operation_worker: BackgroundTask | None = None
-        self._branch_operation_context: dict[str, str] | None = None
         self._refresh_active_paths: set[str] | None = None
         self._queued_refresh_paths: set[str] = set()
         self._queued_refresh_all = False
@@ -305,14 +302,14 @@ class HookProiectumWindow(QMainWindow):
             (
                 "view_changes_to_pull",
                 "Ver cambios por bajar",
-                "Consultar los commits y archivos que están en el upstream y todavía no llegan a la rama local.",
+                "Abrir CMD y mostrar los commits y el diff pendientes por bajar en la rama activa.",
                 False,
                 self.view_branch_changes_to_pull,
             ),
             (
                 "view_changes_to_push",
                 "Ver cambios por subir",
-                "Consultar los commits y archivos locales que todavía no se han publicado en el upstream.",
+                "Abrir CMD y mostrar los commits y el diff pendientes por subir en la rama activa.",
                 False,
                 self.view_branch_changes_to_push,
             ),
@@ -976,10 +973,7 @@ class HookProiectumWindow(QMainWindow):
                 enabled = enabled and pull_request_selected
             action.setEnabled(enabled)
 
-        branch_operations_busy = (
-            self._repository_refresh_worker is not None
-            or self._branch_operation_worker is not None
-        )
+        branch_operations_busy = self._repository_refresh_worker is not None
         for key in (
             "refresh_branch",
             "view_changes_to_pull",
@@ -1107,163 +1101,30 @@ class HookProiectumWindow(QMainWindow):
         )
 
     def view_branch_changes_to_pull(self) -> None:
-        """Muestra los commits pendientes de bajar desde el upstream."""
-        self._view_selected_branch_changes("incoming")
+        """Abre CMD con los commits y cambios pendientes por bajar de la rama activa."""
+        self._open_current_branch_sync_changes("incoming")
 
     def view_branch_changes_to_push(self) -> None:
-        """Muestra los commits locales pendientes de subir al upstream."""
-        self._view_selected_branch_changes("outgoing")
+        """Abre CMD con los commits y cambios pendientes por subir de la rama activa."""
+        self._open_current_branch_sync_changes("outgoing")
 
-    def _view_selected_branch_changes(self, direction: str) -> None:
+    def _open_current_branch_sync_changes(self, direction: str) -> None:
         repository_path = self._selected_repository_path()
         if repository_path is None:
             return
 
         title = (
-            "Ver cambios por bajar"
+            "Cambios por bajar"
             if direction == "incoming"
-            else "Ver cambios por subir"
+            else "Cambios por subir"
         )
-        branch_name = self._select_local_branch(repository_path, title=title)
-        if branch_name is None:
-            return
-
-        self._start_branch_operation(
-            title,
-            direction,
-            repository_path,
-            branch_name,
-            lambda: self.git_service.branch_changes(
+        try:
+            self.git_service.open_branch_sync_terminal(
                 repository_path,
-                branch_name,
                 direction,
-            ),
-        )
-
-    def _start_branch_operation(
-        self,
-        title: str,
-        operation: str,
-        repository_path: str,
-        branch_name: str,
-        callback,
-    ) -> None:
-        if (
-            self._repository_refresh_worker is not None
-            or self._branch_operation_worker is not None
-        ):
-            QMessageBox.information(
-                self,
-                title,
-                "Hay otra operación de Git en curso. Inténtalo cuando termine.",
             )
-            return
-
-        worker = BackgroundTask(callback)
-        self._branch_operation_context = {
-            "title": title,
-            "operation": operation,
-            "repository_path": repository_path,
-            "branch_name": branch_name,
-        }
-        worker.signals.finished.connect(self._on_branch_operation_worker_finished)
-        worker.signals.failed.connect(self._on_branch_operation_worker_failed)
-        self._branch_operation_worker = worker
-        self._update_selection_actions()
-        QThreadPool.globalInstance().start(worker)
-
-    @pyqtSlot(object)
-    def _on_branch_operation_worker_finished(self, result: dict[str, Any]) -> None:
-        """Entrega el resultado del worker al hilo de interfaz."""
-        context = self._branch_operation_context
-        self._branch_operation_context = None
-        if context is None:
-            return
-
-        self._on_branch_operation_finished(
-            context["title"],
-            context["operation"],
-            context["repository_path"],
-            context["branch_name"],
-            result,
-        )
-
-    @pyqtSlot(str)
-    def _on_branch_operation_worker_failed(self, error_text: str) -> None:
-        """Entrega los errores del worker al hilo de interfaz."""
-        context = self._branch_operation_context
-        self._branch_operation_context = None
-        if context is None:
-            return
-
-        self._on_branch_operation_failed(
-            context["title"],
-            context["repository_path"],
-            error_text,
-        )
-
-    def _on_branch_operation_finished(
-        self,
-        title: str,
-        operation: str,
-        repository_path: str,
-        branch_name: str,
-        result: dict[str, Any],
-    ) -> None:
-        self._branch_operation_worker = None
-        self._update_selection_actions()
-
-        if result.get("state") == "no_upstream":
-            QMessageBox.warning(
-                self,
-                title,
-                str(
-                    result.get("message")
-                    or f"La rama '{branch_name}' no tiene upstream configurado."
-                ),
-            )
-        elif operation == "refresh":
-            QMessageBox.information(
-                self,
-                title,
-                str(result.get("message") or f"Se revisó la rama '{branch_name}'."),
-            )
-        else:
-            dialog = GitBranchChangesDialog(
-                branch_name=branch_name,
-                direction=operation,
-                upstream=str(result.get("upstream") or ""),
-                commit_count=int(result.get("count", 0)),
-                details=str(result.get("details") or ""),
-                parent=self,
-            )
-            dialog.exec()
-
-        path_key = os.path.normcase(os.path.normpath(repository_path))
-        self.refresh_repositories(
-            show_summary=False,
-            repository_paths={path_key},
-        )
-
-    def _on_branch_operation_failed(
-        self,
-        title: str,
-        repository_path: str,
-        error_text: str,
-    ) -> None:
-        self._branch_operation_worker = None
-        self._update_selection_actions()
-        QMessageBox.warning(
-            self,
-            title,
-            "La operación no se completó. No se forzó ni se reinició la rama.\n\n"
-            f"{error_text}",
-        )
-        path_key = os.path.normcase(os.path.normpath(repository_path))
-        self.refresh_repositories(
-            show_summary=False,
-            repository_paths={path_key},
-        )
+        except (OSError, RuntimeError, ValueError, FileNotFoundError) as error:
+            self._show_operation_error(title, error)
 
     # ------------------------------------------------------------------
     # Issues y herramientas de repositorio
