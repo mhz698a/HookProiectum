@@ -234,7 +234,7 @@ class GitService:
                 continue
 
             remote_name, slash, branch_name = reference.partition("/")
-            if not slash or not branch_name or branch_name in local_set:
+            if not slash or not branch_name or branch_name == "HEAD":
                 continue
 
             remote_branches.append(
@@ -793,18 +793,46 @@ class GitService:
         branch_name: str,
         remote_name: str | None = None,
     ) -> CommandResult:
-        if self.branch_exists(repository_path, branch_name):
+        if not remote_name:
+            if self.branch_exists(repository_path, branch_name):
+                return self.run(
+                    repository_path,
+                    ["checkout", branch_name],
+                    timeout=30,
+                )
+            remote_name = "origin"
+
+        remote_branch = f"{remote_name}/{branch_name}"
+        if not self.branch_exists(repository_path, branch_name):
             return self.run(
                 repository_path,
-                ["checkout", branch_name],
+                ["checkout", "--track", "-b", branch_name, remote_branch],
                 timeout=30,
             )
 
-        remote_branch = f"{remote_name or 'origin'}/{branch_name}"
+        checkout_result = self.run(
+            repository_path,
+            ["checkout", branch_name],
+            timeout=30,
+        )
+        if not checkout_result.ok:
+            return checkout_result
+
+        upstream_result = self.run(
+            repository_path,
+            ["branch", f"--set-upstream-to={remote_branch}", branch_name],
+            timeout=30,
+        )
+        if not upstream_result.ok:
+            return upstream_result
+
+        # Descarga los commits remotos a la rama local solo mediante fast-forward.
+        # Si las ramas divergieron, se conservan ambos historiales y el upstream
+        # queda configurado para que la columna Push/Pull muestre la divergencia.
         return self.run(
             repository_path,
-            ["checkout", "--track", "-b", branch_name, remote_branch],
-            timeout=30,
+            ["merge", "--ff-only", remote_branch],
+            timeout=120,
         )
 
     def return_to_base_branch(

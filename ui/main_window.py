@@ -1095,19 +1095,24 @@ class HookProiectumWindow(QMainWindow):
         self._update_selection_actions()
         QThreadPool.globalInstance().start(worker)
 
+    def _finish_branch_switch(self) -> None:
+        """Libera el bloqueo de la consulta/cambio de rama."""
+        self._branch_switch_context = None
+        self._branch_switch_worker = None
+        self._update_selection_actions()
+
     @pyqtSlot(object)
     def _on_branch_switch_branches_ready(self, result: dict[str, Any]) -> None:
         """Muestra ramas locales y remotas después de actualizar los remotos."""
         context = self._branch_switch_context
-        self._branch_switch_context = None
-        self._branch_switch_worker = None
-        self._update_selection_actions()
         if context is None:
+            self._finish_branch_switch()
             return
 
         repository_path = context["repository_path"]
         branches = result.get("branches", [])
         if not branches:
+            self._finish_branch_switch()
             QMessageBox.information(
                 self,
                 "Cambiar de rama",
@@ -1136,6 +1141,7 @@ class HookProiectumWindow(QMainWindow):
             False,
         )
         if not accepted or not selected_label:
+            self._finish_branch_switch()
             return
 
         selected = next(
@@ -1143,6 +1149,7 @@ class HookProiectumWindow(QMainWindow):
             None,
         )
         if selected is None:
+            self._finish_branch_switch()
             return
 
         branch_name = str(selected["branch"])
@@ -1150,6 +1157,7 @@ class HookProiectumWindow(QMainWindow):
         remote_name = str(remote_name_value) if remote_name_value else None
 
         if current_branch == branch_name and remote_name is None:
+            self._finish_branch_switch()
             QMessageBox.information(
                 self,
                 "Cambiar de rama",
@@ -1159,6 +1167,7 @@ class HookProiectumWindow(QMainWindow):
 
         try:
             if self.git_service.has_uncommitted_changes(repository_path):
+                self._finish_branch_switch()
                 QMessageBox.warning(
                     self,
                     "Cambios locales pendientes",
@@ -1186,13 +1195,21 @@ class HookProiectumWindow(QMainWindow):
                     )
                 )
         except (OSError, RuntimeError, ValueError, FileNotFoundError) as error:
+            self._finish_branch_switch()
+            path_key = os.path.normcase(os.path.normpath(repository_path))
+            self.refresh_repositories(
+                show_summary=False,
+                repository_paths={path_key},
+            )
             self._show_operation_error("Cambiar de rama", error)
             return
 
+        self._finish_branch_switch()
         QMessageBox.information(
             self,
             "Cambiar de rama",
-            f"El repositorio ahora está en la rama '{branch_name}'.",
+            f"El repositorio ahora está en la rama '{branch_name}'. "
+            "La sincronización y el estado Push/Pull se están actualizando.",
         )
         path_key = os.path.normcase(os.path.normpath(repository_path))
         self.refresh_repositories(
@@ -1204,9 +1221,7 @@ class HookProiectumWindow(QMainWindow):
     def _on_branch_switch_branches_failed(self, error_text: str) -> None:
         """Muestra errores de fetch o de consulta de ramas remotas."""
         context = self._branch_switch_context
-        self._branch_switch_context = None
-        self._branch_switch_worker = None
-        self._update_selection_actions()
+        self._finish_branch_switch()
         if context is None:
             return
 
