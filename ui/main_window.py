@@ -1630,50 +1630,25 @@ class HookProiectumWindow(QMainWindow):
     # Artefactos y Releases
     # ------------------------------------------------------------------
 
-    def _artifact_source_revision(
-        self,
-        repository: dict[str, Any],
-        repository_path: str,
-    ) -> tuple[str, str]:
-        """Obtiene rama y SHA exactos del PR asociado o del HEAD local."""
-        pr_data = repository.get("pull_request")
-        if isinstance(pr_data, dict) and pr_data.get("number"):
-            pr_state = str(pr_data.get("state") or "OPEN").upper()
-            if pr_state in {"OPEN", "MERGED", "MERGE_PENDING"}:
-                pull_request = self.pull_request_service.get(
-                    repository_path,
-                    int(pr_data["number"]),
-                )
-                if not pull_request.head_branch or not pull_request.head_sha:
-                    raise ValueError(
-                        "GitHub no devolvió la rama y el SHA de la revisión del PR asociado."
-                    )
-                repository["pull_request"] = pull_request.to_dict()
-                return pull_request.head_branch, pull_request.head_sha
-
+    def _artifact_source_branch(self, repository_path: str) -> str:
+        """Obtiene la rama local activa para consultar sus ejecuciones recientes."""
         branch = self.git_service.current_branch(repository_path)
-        commit_sha = self.git_service.head_commit_sha(repository_path)
         if not branch or branch.startswith("(detached:"):
             raise ValueError(
-                "No se pudo determinar una rama local. Selecciona un repositorio "
-                "con una rama activa o asocia un Pull Request."
+                "No se pudo determinar la rama activa. Selecciona un repositorio "
+                "que tenga una rama local abierta."
             )
-        if not commit_sha:
-            raise ValueError("No se pudo obtener el SHA del commit actual.")
-        return branch, commit_sha
+        return branch
 
     def download_artifacts(self) -> None:
-        """Consulta ejecuciones del commit exacto y guarda los artefactos elegidos."""
+        """Consulta los workflows recientes de la rama activa y descarga el artefacto elegido."""
         repository = self._selected_repository()
         repository_path = self._selected_repository_path()
         if repository is None or repository_path is None:
             return
 
         try:
-            branch, commit_sha = self._artifact_source_revision(
-                repository,
-                repository_path,
-            )
+            branch = self._artifact_source_branch(repository_path)
         except (OSError, RuntimeError, ValueError, FileNotFoundError) as error:
             self._show_operation_error("Localizar artefactos", error)
             return
@@ -1682,7 +1657,6 @@ class HookProiectumWindow(QMainWindow):
             self.artifact_service,
             repository_path,
             branch=branch,
-            commit_sha=commit_sha,
             parent=self,
         )
         dialog.exec()

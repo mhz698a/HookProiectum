@@ -1,4 +1,4 @@
-"""Diálogo para localizar ejecuciones exactas y descargar sus artefactos."""
+"""Diálogo para consultar workflows recientes y descargar sus artefactos."""
 
 from __future__ import annotations
 
@@ -30,7 +30,7 @@ from services.artifact_service import (
 
 
 class ArtifactDownloadDialog(QDialog):
-    """Descarga un artefacto de una ejecución asociada al commit exacto."""
+    """Permite elegir una ejecución reciente y su artefacto por run ID exacto."""
 
     def __init__(
         self,
@@ -38,23 +38,21 @@ class ArtifactDownloadDialog(QDialog):
         repository_path: str,
         *,
         branch: str,
-        commit_sha: str,
         parent=None,
     ) -> None:
         super().__init__(parent)
         self.service = service
         self.repository_path = os.path.normpath(repository_path)
         self.branch = branch
-        self.commit_sha = commit_sha
         self.downloaded_paths: list[str] = []
         self.runs: list[WorkflowRunInfo] = []
 
         self.setWindowTitle("Descargar artefactos de GitHub Actions")
-        self.resize(940, 620)
+        self.resize(980, 640)
 
         layout = QVBoxLayout(self)
         layout.addWidget(QLabel(
-            f"Rama: {branch}    Commit exacto: {commit_sha[:12]}"
+            f"Rama activa: {branch}    ·    Workflows recientes (hasta 100 ejecuciones)"
         ))
 
         run_row = QHBoxLayout()
@@ -132,13 +130,14 @@ class ArtifactDownloadDialog(QDialog):
         self.run_combo.clear()
         self.artifacts_table.setRowCount(0)
         self.download_button.setEnabled(False)
-        self.status_label.setText("Consultando ejecuciones del commit exacto...")
+        self.status_label.setText(
+            f"Consultando las ejecuciones recientes de la rama '{self.branch}'..."
+        )
 
         try:
             self.runs = self.service.list_runs(
                 self.repository_path,
                 branch=self.branch,
-                commit_sha=self.commit_sha,
                 limit=100,
             )
         except (OSError, RuntimeError, ValueError, FileNotFoundError) as error:
@@ -151,24 +150,29 @@ class ArtifactDownloadDialog(QDialog):
 
         for run in self.runs:
             conclusion = run.conclusion or run.status
+            commit_short = run.commit_sha[:10] if run.commit_sha else "SHA no disponible"
+            run_number = run.run_number or run.run_id
             label = (
-                f"{run.workflow_name}  ·  #{run.run_id}  ·  "
-                f"{run.status} / {conclusion}  ·  {run.created_at}"
+                f"{run.workflow_name}  ·  #{run_number}  ·  "
+                f"{commit_short}  ·  {run.status} / {conclusion}  ·  {run.created_at}"
             )
             self.run_combo.addItem(label, run)
 
+        if self.runs:
+            self.run_combo.setCurrentIndex(0)
         self.run_combo.blockSignals(False)
         self.refresh_runs_button.setEnabled(True)
 
         if not self.runs:
-            self.run_details_label.setText("No hay ejecuciones para este commit exacto.")
+            self.run_details_label.setText(
+                f"No hay ejecuciones recientes para la rama '{self.branch}'."
+            )
             self.status_label.setText(
-                "No se buscaron artefactos de commits anteriores para evitar descargas obsoletas."
+                "GitHub CLI no devolvió workflows en las últimas 100 ejecuciones de esta rama."
             )
             return
 
-        self.run_combo.setCurrentIndex(0)
-        self._load_artifacts(0)
+        self._load_artifacts(self.run_combo.currentIndex())
 
     def _load_artifacts(self, index: int) -> None:
         self.artifacts_table.setRowCount(0)
@@ -177,12 +181,18 @@ class ArtifactDownloadDialog(QDialog):
         if not isinstance(run, WorkflowRunInfo):
             return
 
+        run_number = run.run_number or run.run_id
         self.run_details_label.setText(
             f"{run.display_title}\n"
             f"Workflow: {run.workflow_name} · Rama: {run.branch}\n"
-            f"Commit: {run.commit_sha} · Estado: {run.status} / {run.conclusion or 'sin conclusión'}"
+            f"Ejecución: #{run_number} (ID {run.run_id})\n"
+            f"Commit exacto de esta ejecución: {run.commit_sha or 'No disponible'}\n"
+            f"Creado: {run.created_at}\n"
+            f"Estado: {run.status} / {run.conclusion or 'sin conclusión'}"
         )
-        self.status_label.setText("Consultando artefactos de la ejecución seleccionada...")
+        self.status_label.setText(
+            f"Consultando artefactos de la ejecución #{run_number}..."
+        )
 
         try:
             artifacts = self.service.list_artifacts(
@@ -196,8 +206,10 @@ class ArtifactDownloadDialog(QDialog):
         for row, artifact in enumerate(artifacts):
             self.artifacts_table.insertRow(row)
             state = "Expirado" if artifact.expired else "Disponible"
-            if not run.is_successful:
-                state += " · ejecución no exitosa"
+            if not run.is_completed and not artifact.expired:
+                state += " · workflow en curso"
+            elif run.is_completed and run.conclusion and not run.is_successful and not artifact.expired:
+                state += f" · ejecución {run.conclusion}"
             values = (
                 artifact.name,
                 artifact.size_label,
@@ -214,20 +226,16 @@ class ArtifactDownloadDialog(QDialog):
 
         if not artifacts:
             self.status_label.setText(
-                "Esta ejecución todavía no tiene artefactos disponibles."
+                "Esta ejecución no tiene artefactos disponibles."
             )
             return
 
-        can_download = run.is_successful and any(not item.expired for item in artifacts)
-        self.download_button.setEnabled(can_download)
-        if run.is_successful:
-            self.status_label.setText(
-                f"{len(artifacts)} artefacto(s) encontrado(s) en esta ejecución."
-            )
-        else:
-            self.status_label.setText(
-                "La ejecución no terminó correctamente. Sus artefactos no se habilitan para descarga."
-            )
+        downloadable_count = sum(not item.expired for item in artifacts)
+        self.download_button.setEnabled(downloadable_count > 0)
+        self.status_label.setText(
+            f"{len(artifacts)} artefacto(s) encontrado(s); "
+            f"{downloadable_count} disponible(s) para descargar."
+        )
 
     def _choose_destination(self) -> None:
         selected = QFileDialog.getExistingDirectory(
