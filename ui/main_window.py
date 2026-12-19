@@ -1188,15 +1188,24 @@ class HookProiectumWindow(QMainWindow):
                     if remote_name
                     else branch_name
                 )
-                raise RuntimeError(
-                    self.git_service._error_text(
-                        f"No se pudo cambiar a la rama '{target}'.",
-                        checkout_result,
+                active_branch = self.git_service.current_branch(repository_path)
+                if remote_name and active_branch == branch_name:
+                    prefix = (
+                        f"Se activó la rama local '{branch_name}' y se configuró "
+                        f"'{target}' como upstream, pero no se pudo completar la "
+                        "sincronización mediante fast-forward. No se descartaron "
+                        "commits locales; se actualizará el estado Push/Pull."
                     )
+                else:
+                    prefix = f"No se pudo cambiar a la rama '{target}'."
+                raise RuntimeError(
+                    self.git_service._error_text(prefix, checkout_result)
                 )
         except (OSError, RuntimeError, ValueError, FileNotFoundError) as error:
             self._finish_branch_switch()
             path_key = os.path.normcase(os.path.normpath(repository_path))
+            self._repository_branch_cache.pop(path_key, None)
+            self.refresh_table(select_path=repository_path)
             self.refresh_repositories(
                 show_summary=False,
                 repository_paths={path_key},
@@ -1205,13 +1214,15 @@ class HookProiectumWindow(QMainWindow):
             return
 
         self._finish_branch_switch()
+        path_key = os.path.normcase(os.path.normpath(repository_path))
+        self._repository_branch_cache.pop(path_key, None)
+        self.refresh_table(select_path=repository_path)
         QMessageBox.information(
             self,
             "Cambiar de rama",
             f"El repositorio ahora está en la rama '{branch_name}'. "
             "La sincronización y el estado Push/Pull se están actualizando.",
         )
-        path_key = os.path.normcase(os.path.normpath(repository_path))
         self.refresh_repositories(
             show_summary=False,
             repository_paths={path_key},

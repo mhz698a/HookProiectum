@@ -199,7 +199,6 @@ class GitService:
             )
 
         local = self.local_branches(repository_path)
-        local_set = set(local)
         remote_result = self.run(
             repository_path,
             [
@@ -804,20 +803,22 @@ class GitService:
 
         remote_branch = f"{remote_name}/{branch_name}"
         if not self.branch_exists(repository_path, branch_name):
-            return self.run(
+            checkout_result = self.run(
                 repository_path,
                 ["checkout", "--track", "-b", branch_name, remote_branch],
                 timeout=30,
             )
-
-        checkout_result = self.run(
-            repository_path,
-            ["checkout", branch_name],
-            timeout=30,
-        )
+        else:
+            checkout_result = self.run(
+                repository_path,
+                ["checkout", branch_name],
+                timeout=30,
+            )
         if not checkout_result.ok:
             return checkout_result
 
+        # Configura explícitamente el upstream también en ramas recién creadas.
+        # Así branch_sync_status puede calcular siempre los commits Push/Pull.
         upstream_result = self.run(
             repository_path,
             ["branch", f"--set-upstream-to={remote_branch}", branch_name],
