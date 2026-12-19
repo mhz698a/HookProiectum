@@ -180,6 +180,84 @@ class GitService:
             )
         return [line.strip() for line in result.stdout.splitlines() if line.strip()]
 
+    def available_branches(
+        self,
+        repository_path: str | os.PathLike[str],
+    ) -> dict[str, object]:
+        """Actualiza referencias remotas y combina ramas locales y remotas."""
+        fetch_result = self.run(
+            repository_path,
+            ["fetch", "--all", "--prune"],
+            timeout=300,
+        )
+        if not fetch_result.ok:
+            raise RuntimeError(
+                self._error_text(
+                    "No se pudieron actualizar las ramas remotas de GitHub.",
+                    fetch_result,
+                )
+            )
+
+        local = self.local_branches(repository_path)
+        local_set = set(local)
+        remote_result = self.run(
+            repository_path,
+            [
+                "for-each-ref",
+                "--format=%(refname:short)%09%(symref)",
+                "refs/remotes",
+            ],
+            timeout=15,
+        )
+        if not remote_result.ok:
+            raise RuntimeError(
+                self._error_text(
+                    "No se pudieron consultar las ramas remotas.",
+                    remote_result,
+                )
+            )
+
+        branches: list[dict[str, str | None]] = [
+            {
+                "branch": branch_name,
+                "remote": None,
+                "label": f"{branch_name} (local)",
+            }
+            for branch_name in local
+        ]
+
+        remote_branches: list[dict[str, str | None]] = []
+        for line in remote_result.stdout.splitlines():
+            reference, separator, symbolic_target = line.partition("\t")
+            if not reference or symbolic_target:
+                # Omite referencias simbólicas como origin/HEAD.
+                continue
+
+            remote_name, slash, branch_name = reference.partition("/")
+            if not slash or not branch_name or branch_name in local_set:
+                continue
+
+            remote_branches.append(
+                {
+                    "branch": branch_name,
+                    "remote": remote_name,
+                    "label": f"{branch_name} ({remote_name})",
+                }
+            )
+
+        remote_branches.sort(
+            key=lambda item: (
+                str(item["branch"]).casefold(),
+                str(item["remote"]).casefold(),
+            )
+        )
+        branches.extend(remote_branches)
+
+        return {
+            "current_branch": self.current_branch(repository_path),
+            "branches": branches,
+        }
+
     def _branch_upstream(
         self,
         repository_path: str | os.PathLike[str],
@@ -713,6 +791,7 @@ class GitService:
         self,
         repository_path: str | os.PathLike[str],
         branch_name: str,
+        remote_name: str | None = None,
     ) -> CommandResult:
         if self.branch_exists(repository_path, branch_name):
             return self.run(
@@ -720,9 +799,11 @@ class GitService:
                 ["checkout", branch_name],
                 timeout=30,
             )
+
+        remote_branch = f"{remote_name or 'origin'}/{branch_name}"
         return self.run(
             repository_path,
-            ["checkout", "--track", "-b", branch_name, f"origin/{branch_name}"],
+            ["checkout", "--track", "-b", branch_name, remote_branch],
             timeout=30,
         )
 
