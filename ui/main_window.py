@@ -298,7 +298,7 @@ class HookProiectumWindow(QMainWindow):
             (
                 "refresh_branch",
                 "Refrescar rama",
-                "Actualizar la rama local seleccionada desde su upstream sin cambiar de rama ni sobrescribir commits locales.",
+                "Actualizar la rama activa del repositorio desde su upstream mediante fast-forward, sin sobrescribir commits locales.",
                 False,
                 self.refresh_selected_branch,
             ),
@@ -1156,16 +1156,9 @@ class HookProiectumWindow(QMainWindow):
         )
 
     def refresh_selected_branch(self) -> None:
-        """Actualiza la rama local elegida sin hacer checkout."""
+        """Actualiza la rama activa del repositorio sin solicitar otra rama."""
         repository_path = self._selected_repository_path()
         if repository_path is None:
-            return
-
-        branch_name = self._select_local_branch(
-            repository_path,
-            title="Refrescar rama",
-        )
-        if branch_name is None:
             return
 
         if (
@@ -1176,6 +1169,21 @@ class HookProiectumWindow(QMainWindow):
                 self,
                 "Refrescar rama",
                 "Hay otra operación de Git en curso. Inténtalo cuando termine.",
+            )
+            return
+
+        try:
+            branch_name = self.git_service.current_branch(repository_path)
+        except (OSError, RuntimeError, ValueError, FileNotFoundError) as error:
+            self._show_operation_error("Refrescar rama", error)
+            return
+
+        if not branch_name or branch_name.startswith("(detached:"):
+            QMessageBox.warning(
+                self,
+                "Refrescar rama",
+                "El repositorio no tiene una rama activa porque HEAD está en "
+                "estado detached. Cambia primero a una rama local.",
             )
             return
 
