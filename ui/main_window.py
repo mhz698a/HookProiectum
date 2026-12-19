@@ -76,6 +76,8 @@ class HookProiectumWindow(QMainWindow):
         self.repositories: list[dict[str, Any]] = []
         self._repository_branch_cache: dict[str, dict[str, Any]] = {}
         self._repository_refresh_worker: BackgroundTask | None = None
+        self._branch_refresh_worker: BackgroundTask | None = None
+        self._branch_refresh_context: dict[str, str] | None = None
         self._refresh_active_paths: set[str] | None = None
         self._queued_refresh_paths: set[str] = set()
         self._queued_refresh_all = False
@@ -99,6 +101,7 @@ class HookProiectumWindow(QMainWindow):
             and self.isActiveWindow()
             and hasattr(self, "repository_table")
             and self._repository_refresh_worker is None
+            and self._branch_refresh_worker is None
         ):
             self._sync_selected_repository_pull_request()
 
@@ -973,7 +976,10 @@ class HookProiectumWindow(QMainWindow):
                 enabled = enabled and pull_request_selected
             action.setEnabled(enabled)
 
-        branch_operations_busy = self._repository_refresh_worker is not None
+        branch_operations_busy = (
+            self._repository_refresh_worker is not None
+            or self._branch_refresh_worker is not None
+        )
         for key in (
             "refresh_branch",
             "view_changes_to_pull",
@@ -985,7 +991,10 @@ class HookProiectumWindow(QMainWindow):
 
         pull_request_action = self.repository_actions.get("get_refresh_pr")
         if pull_request_action is not None:
-            if self._repository_refresh_worker is not None:
+            if (
+                self._repository_refresh_worker is not None
+                or self._branch_refresh_worker is not None
+            ):
                 pull_request_action.setEnabled(False)
             elif pull_request_selected:
                 pull_request_action.setText("Refrescar Pull Request")
@@ -1043,7 +1052,7 @@ class HookProiectumWindow(QMainWindow):
         """Permite elegir una rama local sin cambiar el checkout activo."""
         if (
             self._repository_refresh_worker is not None
-            or self._branch_operation_worker is not None
+            or self._branch_refresh_worker is not None
         ):
             QMessageBox.information(
                 self,
@@ -1092,12 +1101,89 @@ class HookProiectumWindow(QMainWindow):
         if branch_name is None:
             return
 
-        self._start_branch_operation(
+        if (
+            self._repository_refresh_worker is not None
+            or self._branch_refresh_worker is not None
+        ):
+            QMessageBox.information(
+                self,
+                "Refrescar rama",
+                "Hay otra operación de Git en curso. Inténtalo cuando termine.",
+            )
+            return
+
+        self._branch_refresh_context = {
+            "repository_path": repository_path,
+            "branch_name": branch_name,
+        }
+        worker = BackgroundTask(
+            lambda: self.git_service.refresh_branch(repository_path, branch_name)
+        )
+        worker.signals.finished.connect(self._on_branch_refresh_finished)
+        worker.signals.failed.connect(self._on_branch_refresh_failed)
+        self._branch_refresh_worker = worker
+        self._update_selection_actions()
+        QThreadPool.globalInstance().start(worker)
+
+    @pyqtSlot(object)
+    def _on_branch_refresh_finished(self, result: dict[str, Any]) -> None:
+        """Procesa el resultado del refresco en el hilo de la interfaz."""
+        context = self._branch_refresh_context
+        self._branch_refresh_context = None
+        self._branch_refresh_worker = None
+        self._update_selection_actions()
+        if context is None:
+            return
+
+        branch_name = context["branch_name"]
+        if result.get("state") == "no_upstream":
+            QMessageBox.warning(
+                self,
+                "Refrescar rama",
+                str(
+                    result.get("message")
+                    or f"La rama '{branch_name}' no tiene upstream configurado."
+                ),
+            )
+        else:
+            QMessageBox.information(
+                self,
+                "Refrescar rama",
+                str(
+                    result.get("message")
+                    or f"Se completó la consulta de la rama '{branch_name}'."
+                ),
+            )
+
+        repository_path = context["repository_path"]
+        path_key = os.path.normcase(os.path.normpath(repository_path))
+        self.refresh_repositories(
+            show_summary=False,
+            repository_paths={path_key},
+        )
+
+    @pyqtSlot(str)
+    def _on_branch_refresh_failed(self, error_text: str) -> None:
+        """Muestra los errores del refresco sin cerrar la aplicación."""
+        context = self._branch_refresh_context
+        self._branch_refresh_context = None
+        self._branch_refresh_worker = None
+        self._update_selection_actions()
+        if context is None:
+            return
+
+        QMessageBox.warning(
+            self,
             "Refrescar rama",
-            "refresh",
-            repository_path,
-            branch_name,
-            lambda: self.git_service.refresh_branch(repository_path, branch_name),
+            "No se pudo actualizar la rama. No se realizó un reset ni se "
+            "sobrescribieron commits locales.\n\n"
+            f"{error_text}",
+        )
+        repository_path = context["repository_path"]
+        path_key = os.path.normcase(os.path.normpath(repository_path))
+        self.refresh_repositories(
+            show_summary=False,
+            repository_paths={path_key},
         )
 
     def view_branch_changes_to_pull(self) -> None:
