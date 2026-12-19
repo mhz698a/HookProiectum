@@ -80,7 +80,7 @@ if "%PENDING_COUNT%"=="0" (
     echo No hay commits pendientes en esta direccion.
 ) else (
     echo.
-    git log --graph --decorate --oneline --date=short "%REVISION_RANGE%"
+    git log --graph --decorate --oneline --date=short "%REVISION_RANGE%" | more
 )
 
 echo.
@@ -93,7 +93,7 @@ echo.
 echo ============================================================
 echo  DIFERENCIAS COMPLETAS
 echo ============================================================
-git diff --no-ext-diff --no-color "%REVISION_RANGE%"
+git diff --no-ext-diff --no-color "%REVISION_RANGE%" | more
 
 echo.
 echo ============================================================
