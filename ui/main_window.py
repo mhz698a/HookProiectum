@@ -8,14 +8,16 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from PyQt6.QtCore import QEvent, QThreadPool, QTimer, Qt, QUrl, pyqtSlot
-from PyQt6.QtGui import QAction, QDesktopServices, QIcon
+from PyQt6.QtCore import QEvent, QThreadPool, QTime, QTimer, Qt, QUrl, pyqtSlot
+from PyQt6.QtGui import QAction, QColor, QDesktopServices, QIcon, QPalette
 from PyQt6.QtWidgets import (
     QApplication,
+    QComboBox,
     QDialog,
     QFileDialog,
     QHeaderView,
     QInputDialog,
+    QLabel,
     QMainWindow,
     QMenu,
     QMessageBox,
@@ -25,6 +27,7 @@ from PyQt6.QtWidgets import (
 )
 
 from config.repository_store import RepositoryStore
+from config.theme_store import ThemeStore
 from services.artifact_service import ArtifactService
 from services.git_service import GitService
 from services.github_cli_service import GitHubCLIService
@@ -63,6 +66,19 @@ class HookProiectumWindow(QMainWindow):
         self.menuBar().hide()
         self._allow_close = False
         self._tray_service = None
+
+        self.theme_store = ThemeStore()
+        self.theme_mode = self.theme_store.load()
+        self._effective_theme: str | None = None
+        application = QApplication.instance()
+        if application is not None:
+            # Fusion evita que los controles hereden el aspecto nativo de Windows.
+            application.setStyle("Fusion")
+        self._apply_theme(force=True)
+        self._theme_timer = QTimer(self)
+        self._theme_timer.setInterval(60_000)
+        self._theme_timer.timeout.connect(self._apply_theme)
+        self._theme_timer.start()
 
         self.repository_store = RepositoryStore()
         self.git_service = GitService()
@@ -183,10 +199,6 @@ class HookProiectumWindow(QMainWindow):
             QTableWidget.EditTrigger.NoEditTriggers
         )
         self.repository_table.setAlternatingRowColors(True)
-        self.repository_table.setStyleSheet(
-            "QTableWidget::item:selected { "
-            "background-color: #B3E5FC; color: #102A43; }"
-        )
         self.repository_table.setShowGrid(True)
         self.repository_table.setSortingEnabled(False)
         self.repository_table.setContextMenuPolicy(
@@ -249,6 +261,20 @@ class HookProiectumWindow(QMainWindow):
 
         toolbar.addSeparator()
 
+        toolbar.addWidget(QLabel("Tema:", toolbar))
+        self.theme_selector = QComboBox(toolbar)
+        self.theme_selector.setToolTip(
+            "Tema propio de HookProiectum. Automático cambia entre claro y oscuro según la hora local."
+        )
+        self.theme_selector.addItem("Automático", "automatic")
+        self.theme_selector.addItem("Claro", "light")
+        self.theme_selector.addItem("Oscuro", "dark")
+        theme_index = self.theme_selector.findData(self.theme_mode)
+        self.theme_selector.setCurrentIndex(max(0, theme_index))
+        self.theme_selector.currentIndexChanged.connect(self._on_theme_changed)
+        toolbar.addWidget(self.theme_selector)
+        toolbar.addSeparator()
+
         self.github_status_action = QAction("GitHub CLI Status", self)
         self.github_status_action.setToolTip(
             "Consultar instalación, versión y cuenta autenticada de GitHub CLI."
@@ -264,6 +290,144 @@ class HookProiectumWindow(QMainWindow):
         )
         self.pylance_action.triggered.connect(self.toggle_pylance)
         toolbar.addAction(self.pylance_action)
+
+    def _on_theme_changed(self, index: int) -> None:
+        """Persiste el modo elegido y aplica el tema de la aplicación."""
+        mode = self.theme_selector.itemData(index)
+        if mode not in {"automatic", "light", "dark"}:
+            return
+
+        previous_mode = self.theme_mode
+        try:
+            self.theme_store.save(str(mode))
+        except (OSError, ValueError) as error:
+            QMessageBox.warning(
+                self,
+                "Tema visual",
+                f"No se pudo guardar la preferencia del tema.\n\n{error}",
+            )
+            self.theme_selector.blockSignals(True)
+            self.theme_selector.setCurrentIndex(
+                max(0, self.theme_selector.findData(previous_mode))
+            )
+            self.theme_selector.blockSignals(False)
+            return
+
+        self.theme_mode = str(mode)
+        self._apply_theme(force=True)
+
+    def _apply_theme(self, force: bool = False) -> None:
+        """Aplica paletas propias; Automático usa la hora local, no Windows."""
+        application = QApplication.instance()
+        if application is None:
+            return
+
+        if self.theme_mode == "automatic":
+            hour = QTime.currentTime().hour()
+            effective_theme = "light" if 7 <= hour < 19 else "dark"
+        else:
+            effective_theme = self.theme_mode
+
+        if not force and effective_theme == self._effective_theme:
+            return
+
+        if effective_theme == "light":
+            window = "#F3F5F8"
+            surface = "#FFFFFF"
+            alternate = "#EEF2F6"
+            text = "#202938"
+            button = "#E7ECF2"
+            border = "#CBD5E1"
+            tooltip = "#FFFDF7"
+            accent = "#2563EB"
+            hover = "#DBEAFE"
+        else:
+            window = "#1E242D"
+            surface = "#151A22"
+            alternate = "#202833"
+            text = "#E6EAF0"
+            button = "#2A3340"
+            border = "#3A4655"
+            tooltip = "#2A3340"
+            accent = "#3978D8"
+            hover = "#334155"
+
+        palette = QPalette()
+        palette_colors = {
+            QPalette.ColorRole.Window: window,
+            QPalette.ColorRole.WindowText: text,
+            QPalette.ColorRole.Base: surface,
+            QPalette.ColorRole.AlternateBase: alternate,
+            QPalette.ColorRole.ToolTipBase: tooltip,
+            QPalette.ColorRole.ToolTipText: text,
+            QPalette.ColorRole.Text: text,
+            QPalette.ColorRole.Button: button,
+            QPalette.ColorRole.ButtonText: text,
+            QPalette.ColorRole.BrightText: "#FFFFFF",
+            QPalette.ColorRole.Highlight: accent,
+            QPalette.ColorRole.HighlightedText: "#FFFFFF",
+            QPalette.ColorRole.Link: accent,
+            QPalette.ColorRole.Mid: border,
+            QPalette.ColorRole.Dark: border,
+            QPalette.ColorRole.Shadow: "#000000",
+        }
+        for role, color in palette_colors.items():
+            palette.setColor(role, QColor(color))
+        application.setPalette(palette)
+        application.setStyleSheet(
+            f"""
+            QToolTip {{
+                color: {text};
+                background-color: {tooltip};
+                border: 1px solid {border};
+                padding: 4px;
+            }}
+            QHeaderView::section {{
+                color: {text};
+                background-color: {button};
+                border: 1px solid {border};
+                padding: 6px;
+            }}
+            QTableWidget::item:selected,
+            QTreeWidget::item:selected {{
+                color: #FFFFFF;
+                background-color: {accent};
+            }}
+            QMenu {{
+                color: {text};
+                background-color: {surface};
+                border: 1px solid {border};
+            }}
+            QMenu::item:selected {{
+                color: #FFFFFF;
+                background-color: {accent};
+            }}
+            QLineEdit, QTextEdit, QPlainTextEdit, QComboBox,
+            QSpinBox, QDoubleSpinBox {{
+                color: {text};
+                background-color: {surface};
+                border: 1px solid {border};
+                border-radius: 4px;
+                padding: 4px;
+                selection-background-color: {accent};
+                selection-color: #FFFFFF;
+            }}
+            QPushButton {{
+                color: {text};
+                background-color: {button};
+                border: 1px solid {border};
+                border-radius: 4px;
+                padding: 5px 10px;
+            }}
+            QPushButton:hover {{
+                background-color: {hover};
+            }}
+            QPushButton:disabled {{
+                color: {border};
+            }}
+            """
+        )
+        self._effective_theme = effective_theme
 
     def restart_service_with_confirmation(self) -> None:
         """Pide confirmación antes de reiniciar el proceso residente."""
