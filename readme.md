@@ -14,6 +14,7 @@ HookProiectum es una aplicación residente para Windows que administra repositor
 ## Caracteristicas
 
 - Gestion de una lista de repositorios locales.
+- Tema propio claro, oscuro y automático, independiente del tema visual de Windows.
 - Ejecutor general de scripts Python (`.py`), Python Windowed (`.pyw`) y
   Batch (`.bat`) desde la carpeta `scripts/`.
 - Asignación persistente de un ejecutable independiente por repositorio.
@@ -82,7 +83,8 @@ La estructura de código está organizada directamente en la raíz del repositor
 │   ├── command_runner.py       # Ejecución común de procesos externos
 │   └── repository_context.py   # Contexto normalizado del repositorio
 ├── config/
-│   └── repository_store.py     # Persistencia de repositorios
+│   ├── repository_store.py     # Persistencia de repositorios
+│   └── theme_store.py          # Preferencia visual portable
 ├── services/
 │   ├── git_service.py          # Consultas y operaciones Git
 │   ├── github_cli_service.py   # Estado y autenticación de gh
@@ -118,7 +120,7 @@ sustitución atómica para reducir el riesgo de perder datos.
 
 La ventana principal se organiza en tres áreas:
 
-- **Toolbar superior:** agregar y eliminar repositorios, actualizar ramas y asociaciones de PR, **Reiniciar Servicio** (con confirmación), consultar el estado de GitHub CLI y activar/desactivar Pylance.
+- **Toolbar superior:** agregar y eliminar repositorios, actualizar ramas y asociaciones de PR, **Reiniciar Servicio** (con confirmación), seleccionar tema **Automático / Claro / Oscuro**, consultar el estado de GitHub CLI y activar/desactivar Pylance.
 - **Tabla central:** Nombre, Ruta, Rama, Pull Request y Ejecutable asignado. Las columnas distribuyen el ancho disponible; la selección utiliza un acento azul claro.
 - **Toolbar inferior:** comienza con **Commit y Push**, seguido de **Asignar Ejecución** y **Ejecutar asignado**, y después las acciones de Pull Requests, artefactos, Issues, explorador de archivos, vista de árbol, interfaces PyQt y **Ejecutar script**.
 
@@ -127,6 +129,12 @@ Todas las acciones de la toolbar inferior están conectadas: Pull Requests, arte
 **Commit y Push** abre una consola CMD independiente en la carpeta del repositorio seleccionado. Invoca `cmd.exe /d /k call` con la ruta del archivo BAT como argumento independiente, evitando comillas anidadas. Antes de solicitar el mensaje comprueba los cambios con `git status --porcelain` y `findstr`, incluidos archivos eliminados, nuevos, modificados y renombrados; después prepara los cambios, ejecuta el commit y el push a `origin`. La consola permanece abierta. Si falla el commit, no intenta el push, y solo muestra éxito cuando ambas operaciones terminan correctamente.
 
 El ejecutor general de scripts se abre desde **Ejecutar script** en la toolbar inferior, utilizando la carpeta scripts/ y el repositorio seleccionado como directorio de trabajo. La barra de menús de la ventana principal fue eliminada.
+
+## Tema visual
+
+- HookProiectum utiliza el estilo Qt Fusion y una paleta propia, por lo que sus colores y controles no dependen del tema de Windows.
+- El selector de la toolbar superior ofrece **Automático**, **Claro** y **Oscuro**. La preferencia se conserva entre ejecuciones en `preferences.json`, separada del registro de repositorios.
+- **Automático** usa la hora local del equipo: claro de 07:00 a 18:59 y oscuro de 19:00 a 06:59. No consulta el tema del sistema operativo y cambia mientras la aplicación permanece abierta.
 
 ## Herramientas superiores
 
@@ -192,6 +200,7 @@ Los scripts independientes también usan los nuevos criterios: `git-get_artifact
 
 - **Abrir en el explorador** abre la carpeta registrada en el Explorador de Windows. No ejecuta operaciones Git ni modifica archivos.
 - **Obtener vista de árbol** presenta la estructura del repositorio en un diálogo PyQt6. El resumen incluye carpetas, archivos, archivos con conteo de líneas, líneas totales y errores de acceso/lectura.
+- El menú contextual de cada carpeta permite **Abrir en el explorador**; el de cada archivo permite **Abrir con el programa predeterminado** asociado en el sistema. La carpeta raíz también tiene la acción de explorador.
 - Se mantienen las exclusiones del visor anterior: .git, __pycache__, node_modules, .vscode, .venv, env, dist, build, __docs__, .github y extern.
 - El conteo de líneas conserva la lista de extensiones del visor heredado. Los enlaces simbólicos se muestran como elementos y no se recorren.
 - **Copiar árbol** coloca la representación textual completa y la ruta inspeccionada en el portapapeles. Expandir y contraer solo afecta la visualización.

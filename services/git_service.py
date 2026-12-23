@@ -164,6 +164,389 @@ class GitService:
             "behind": behind,
         }
 
+    def local_branches(
+        self,
+        repository_path: str | os.PathLike[str],
+    ) -> list[str]:
+        """Devuelve las ramas locales disponibles para las acciones de rama."""
+        result = self.run(
+            repository_path,
+            ["for-each-ref", "--format=%(refname:short)", "refs/heads"],
+            timeout=15,
+        )
+        if not result.ok:
+            raise RuntimeError(
+                self._error_text("No se pudieron consultar las ramas locales.", result)
+            )
+        return [line.strip() for line in result.stdout.splitlines() if line.strip()]
+
+    def available_branches(
+        self,
+        repository_path: str | os.PathLike[str],
+    ) -> dict[str, object]:
+        """Actualiza referencias remotas y combina ramas locales y remotas."""
+        fetch_result = self.run(
+            repository_path,
+            ["fetch", "--all", "--prune"],
+            timeout=300,
+        )
+        if not fetch_result.ok:
+            raise RuntimeError(
+                self._error_text(
+                    "No se pudieron actualizar las ramas remotas de GitHub.",
+                    fetch_result,
+                )
+            )
+
+        local = self.local_branches(repository_path)
+        remote_result = self.run(
+            repository_path,
+            [
+                "for-each-ref",
+                "--format=%(refname:short)%09%(symref)",
+                "refs/remotes",
+            ],
+            timeout=15,
+        )
+        if not remote_result.ok:
+            raise RuntimeError(
+                self._error_text(
+                    "No se pudieron consultar las ramas remotas.",
+                    remote_result,
+                )
+            )
+
+        branches: list[dict[str, str | None]] = [
+            {
+                "branch": branch_name,
+                "remote": None,
+                "label": f"{branch_name} (local)",
+            }
+            for branch_name in local
+        ]
+
+        remote_branches: list[dict[str, str | None]] = []
+        for line in remote_result.stdout.splitlines():
+            reference, separator, symbolic_target = line.partition("\t")
+            if not reference or symbolic_target:
+                # Omite referencias simbólicas como origin/HEAD.
+                continue
+
+            remote_name, slash, branch_name = reference.partition("/")
+            if not slash or not branch_name or branch_name == "HEAD":
+                continue
+
+            remote_branches.append(
+                {
+                    "branch": branch_name,
+                    "remote": remote_name,
+                    "label": f"{branch_name} ({remote_name})",
+                }
+            )
+
+        remote_branches.sort(
+            key=lambda item: (
+                str(item["branch"]).casefold(),
+                str(item["remote"]).casefold(),
+            )
+        )
+        branches.extend(remote_branches)
+
+        return {
+            "current_branch": self.current_branch(repository_path),
+            "branches": branches,
+        }
+
+    def _branch_upstream(
+        self,
+        repository_path: str | os.PathLike[str],
+        branch_name: str,
+    ) -> tuple[str, str] | None:
+        """Resuelve la referencia upstream y el remoto configurados para una rama."""
+        upstream_result = self.run(
+            repository_path,
+            ["rev-parse", "--symbolic-full-name", f"{branch_name}@{{upstream}}"],
+            timeout=15,
+        )
+        if not upstream_result.ok or not upstream_result.stdout.strip():
+            return None
+
+        remote_result = self.run(
+            repository_path,
+            ["config", "--get", f"branch.{branch_name}.remote"],
+            timeout=15,
+        )
+        if not remote_result.ok or not remote_result.stdout.strip():
+            return None
+
+        return upstream_result.stdout.strip(), remote_result.stdout.strip()
+
+    def _fetch_branch_upstream(
+        self,
+        repository_path: str | os.PathLike[str],
+        branch_name: str,
+    ) -> tuple[str, str] | None:
+        tracking = self._branch_upstream(repository_path, branch_name)
+        if tracking is None:
+            return None
+
+        upstream, remote_name = tracking
+        if remote_name != ".":
+            fetch_result = self.run(
+                repository_path,
+                ["fetch", "--quiet", remote_name],
+                timeout=300,
+            )
+            if not fetch_result.ok:
+                raise RuntimeError(
+                    self._error_text(
+                        f"No se pudo actualizar el remoto '{remote_name}'.",
+                        fetch_result,
+                    )
+                )
+
+        verify_result = self.run(
+            repository_path,
+            ["rev-parse", "--verify", upstream],
+            timeout=15,
+        )
+        if not verify_result.ok:
+            raise RuntimeError(
+                self._error_text(
+                    f"No se encontró la referencia upstream '{upstream}'.",
+                    verify_result,
+                )
+            )
+        return upstream, remote_name
+
+    def branch_changes(
+        self,
+        repository_path: str | os.PathLike[str],
+        branch_name: str,
+        direction: str,
+    ) -> dict[str, object]:
+        """Lista commits y archivos pendientes de bajar o subir para una rama."""
+        if direction not in {"incoming", "outgoing"}:
+            raise ValueError("La dirección debe ser 'incoming' o 'outgoing'.")
+
+        if branch_name not in self.local_branches(repository_path):
+            raise ValueError(f"La rama local '{branch_name}' ya no existe.")
+
+        tracking = self._fetch_branch_upstream(repository_path, branch_name)
+        if tracking is None:
+            return {
+                "state": "no_upstream",
+                "branch": branch_name,
+                "message": (
+                    f"La rama '{branch_name}' no tiene una rama upstream configurada."
+                ),
+            }
+
+        upstream, _remote_name = tracking
+        local_ref = f"refs/heads/{branch_name}"
+        revision_range = (
+            f"{local_ref}..{upstream}"
+            if direction == "incoming"
+            else f"{upstream}..{local_ref}"
+        )
+
+        count_result = self.run(
+            repository_path,
+            ["rev-list", "--count", revision_range],
+            timeout=30,
+        )
+        if not count_result.ok:
+            raise RuntimeError(
+                self._error_text("No se pudo contar los commits pendientes.", count_result)
+            )
+
+        try:
+            commit_count = int(count_result.stdout.strip() or "0")
+        except ValueError as error:
+            raise RuntimeError("Git devolvió un conteo de commits inválido.") from error
+
+        details = ""
+        if commit_count:
+            log_result = self.run(
+                repository_path,
+                [
+                    "log",
+                    "--date=short",
+                    "--format=%h%x09%ad%x09%s",
+                    "--stat",
+                    "--no-renames",
+                    revision_range,
+                ],
+                timeout=60,
+            )
+            if not log_result.ok:
+                raise RuntimeError(
+                    self._error_text(
+                        "No se pudieron consultar los cambios de los commits.",
+                        log_result,
+                    )
+                )
+            diff_result = self.run(
+                repository_path,
+                [
+                    "diff",
+                    "--no-ext-diff",
+                    "--no-color",
+                    "--no-renames",
+                    revision_range,
+                ],
+                timeout=120,
+            )
+            if not diff_result.ok:
+                raise RuntimeError(
+                    self._error_text(
+                        "No se pudo generar la comparación de archivos.",
+                        diff_result,
+                    )
+                )
+            details = (
+                "COMMITS Y ARCHIVOS\n"
+                f"{log_result.stdout.strip()}\n\n"
+                "DIFF COMPLETO\n"
+                f"{diff_result.stdout.strip()}"
+            )
+
+        return {
+            "state": "available",
+            "branch": branch_name,
+            "upstream": upstream,
+            "direction": direction,
+            "count": commit_count,
+            "details": details,
+        }
+
+    def refresh_branch(
+        self,
+        repository_path: str | os.PathLike[str],
+        branch_name: str,
+    ) -> dict[str, object]:
+        """Avanza una rama local hasta su upstream sin cambiar el checkout."""
+        if branch_name not in self.local_branches(repository_path):
+            raise ValueError(f"La rama local '{branch_name}' ya no existe.")
+
+        tracking = self._fetch_branch_upstream(repository_path, branch_name)
+        if tracking is None:
+            return {
+                "state": "no_upstream",
+                "branch": branch_name,
+                "message": (
+                    f"La rama '{branch_name}' no tiene una rama upstream configurada."
+                ),
+            }
+
+        upstream, _remote_name = tracking
+        local_ref = f"refs/heads/{branch_name}"
+        local_sha_result = self.run(
+            repository_path,
+            ["rev-parse", "--verify", local_ref],
+            timeout=15,
+        )
+        upstream_sha_result = self.run(
+            repository_path,
+            ["rev-parse", "--verify", upstream],
+            timeout=15,
+        )
+        if not local_sha_result.ok or not upstream_sha_result.ok:
+            failed = local_sha_result if not local_sha_result.ok else upstream_sha_result
+            raise RuntimeError(
+                self._error_text("No se pudieron resolver las revisiones de la rama.", failed)
+            )
+
+        local_sha = local_sha_result.stdout.strip()
+        upstream_sha = upstream_sha_result.stdout.strip()
+        if self.current_branch(repository_path) == branch_name:
+            if self.status_porcelain(repository_path).strip():
+                raise RuntimeError(
+                    "La rama activa contiene cambios locales sin confirmar. "
+                    "Confírmalos o guárdalos antes de refrescarla."
+                )
+
+            merge_result = self.run(
+                repository_path,
+                ["merge", "--ff-only", upstream],
+                timeout=180,
+            )
+            if not merge_result.ok:
+                raise RuntimeError(
+                    self._error_text(
+                        f"No se pudo avanzar '{branch_name}' sin crear un merge.",
+                        merge_result,
+                    )
+                )
+            updated_sha_result = self.run(
+                repository_path,
+                ["rev-parse", "--verify", local_ref],
+                timeout=15,
+            )
+            if not updated_sha_result.ok:
+                raise RuntimeError(
+                    self._error_text(
+                        f"No se pudo verificar la rama '{branch_name}' después del refresco.",
+                        updated_sha_result,
+                    )
+                )
+            updated_sha = updated_sha_result.stdout.strip()
+            updated = updated_sha != local_sha
+        else:
+            can_fast_forward = self.run(
+                repository_path,
+                ["merge-base", "--is-ancestor", local_ref, upstream],
+                timeout=30,
+            )
+            if can_fast_forward.ok:
+                if local_sha != upstream_sha:
+                    update_result = self.run(
+                        repository_path,
+                        ["update-ref", local_ref, upstream_sha, local_sha],
+                        timeout=30,
+                    )
+                    if not update_result.ok:
+                        raise RuntimeError(
+                            self._error_text(
+                                f"No se pudo avanzar la rama local '{branch_name}'.",
+                                update_result,
+                            )
+                        )
+                    updated = True
+                else:
+                    updated = False
+            else:
+                upstream_is_ancestor = self.run(
+                    repository_path,
+                    ["merge-base", "--is-ancestor", upstream, local_ref],
+                    timeout=30,
+                )
+                if not upstream_is_ancestor.ok:
+                    raise RuntimeError(
+                        f"La rama '{branch_name}' y su upstream '{upstream}' "
+                        "han divergido. No se modificó ninguna referencia."
+                    )
+                updated = False
+
+        if updated:
+            message = (
+                f"La rama '{branch_name}' se actualizó mediante fast-forward "
+                f"desde '{upstream}'."
+            )
+        else:
+            message = (
+                f"La rama '{branch_name}' ya está al día con '{upstream}', "
+                "o conserva commits locales pendientes por subir. No se reescribió."
+            )
+
+        return {
+            "state": "available",
+            "branch": branch_name,
+            "upstream": upstream,
+            "updated": updated,
+            "message": message,
+        }
+
     def validate_branch_name(
         self,
         repository_path: str | os.PathLike[str],
@@ -254,6 +637,45 @@ class GitService:
         try:
             subprocess.Popen(
                 [command_shell, "/d", "/k"],
+                cwd=working_directory,
+                creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0),
+            )
+        except OSError as error:
+            raise RuntimeError(f"No se pudo abrir CMD: {error}") from error
+        return "CMD"
+
+    def open_branch_sync_terminal(
+        self,
+        repository_path: str | os.PathLike[str],
+        direction: str,
+    ) -> str:
+        """Abre CMD y muestra las diferencias de la rama activa contra su upstream."""
+        if direction not in {"incoming", "outgoing"}:
+            raise ValueError("La dirección debe ser 'incoming' o 'outgoing'.")
+        if os.name != "nt":
+            raise RuntimeError("La comparación de sincronización en CMD está disponible solo en Windows.")
+
+        working_directory = Path(repository_path).expanduser().resolve()
+        if not self.is_repository(working_directory):
+            raise ValueError(
+                f"La carpeta seleccionada no contiene un repositorio Git: {working_directory}"
+            )
+
+        script_path = (
+            Path(__file__).resolve().parents[1]
+            / "scripts"
+            / "git-show-branch-sync-changes.bat"
+        )
+        if not script_path.is_file():
+            raise FileNotFoundError(
+                f"No se encontró el script para mostrar los cambios de sincronización: {script_path}"
+            )
+
+        command_shell = os.environ.get("COMSPEC", "cmd.exe")
+        command = [command_shell, "/d", "/k", "call", str(script_path), direction]
+        try:
+            subprocess.Popen(
+                command,
                 cwd=working_directory,
                 creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0),
             )
@@ -368,17 +790,50 @@ class GitService:
         self,
         repository_path: str | os.PathLike[str],
         branch_name: str,
+        remote_name: str | None = None,
     ) -> CommandResult:
-        if self.branch_exists(repository_path, branch_name):
-            return self.run(
+        if not remote_name:
+            if self.branch_exists(repository_path, branch_name):
+                return self.run(
+                    repository_path,
+                    ["checkout", branch_name],
+                    timeout=30,
+                )
+            remote_name = "origin"
+
+        remote_branch = f"{remote_name}/{branch_name}"
+        if not self.branch_exists(repository_path, branch_name):
+            checkout_result = self.run(
+                repository_path,
+                ["checkout", "--track", "-b", branch_name, remote_branch],
+                timeout=30,
+            )
+        else:
+            checkout_result = self.run(
                 repository_path,
                 ["checkout", branch_name],
                 timeout=30,
             )
+        if not checkout_result.ok:
+            return checkout_result
+
+        # Configura explícitamente el upstream también en ramas recién creadas.
+        # Así branch_sync_status puede calcular siempre los commits Push/Pull.
+        upstream_result = self.run(
+            repository_path,
+            ["branch", f"--set-upstream-to={remote_branch}", branch_name],
+            timeout=30,
+        )
+        if not upstream_result.ok:
+            return upstream_result
+
+        # Descarga los commits remotos a la rama local solo mediante fast-forward.
+        # Si las ramas divergieron, se conservan ambos historiales y el upstream
+        # queda configurado para que la columna Push/Pull muestre la divergencia.
         return self.run(
             repository_path,
-            ["checkout", "--track", "-b", branch_name, f"origin/{branch_name}"],
-            timeout=30,
+            ["merge", "--ff-only", remote_branch],
+            timeout=120,
         )
 
     def return_to_base_branch(

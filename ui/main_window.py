@@ -8,13 +8,16 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from PyQt6.QtCore import QEvent, QThreadPool, QTimer, Qt, QUrl, pyqtSlot
-from PyQt6.QtGui import QAction, QDesktopServices, QIcon
+from PyQt6.QtCore import QEvent, QThreadPool, QTime, QTimer, Qt, QUrl, pyqtSlot
+from PyQt6.QtGui import QAction, QColor, QDesktopServices, QIcon, QPalette
 from PyQt6.QtWidgets import (
     QApplication,
+    QComboBox,
     QDialog,
     QFileDialog,
     QHeaderView,
+    QInputDialog,
+    QLabel,
     QMainWindow,
     QMenu,
     QMessageBox,
@@ -24,6 +27,7 @@ from PyQt6.QtWidgets import (
 )
 
 from config.repository_store import RepositoryStore
+from config.theme_store import ThemeStore
 from services.artifact_service import ArtifactService
 from services.git_service import GitService
 from services.github_cli_service import GitHubCLIService
@@ -63,6 +67,19 @@ class HookProiectumWindow(QMainWindow):
         self._allow_close = False
         self._tray_service = None
 
+        self.theme_store = ThemeStore()
+        self.theme_mode = self.theme_store.load()
+        self._effective_theme: str | None = None
+        application = QApplication.instance()
+        if application is not None:
+            # Fusion evita que los controles hereden el aspecto nativo de Windows.
+            application.setStyle("Fusion")
+        self._apply_theme(force=True)
+        self._theme_timer = QTimer(self)
+        self._theme_timer.setInterval(60_000)
+        self._theme_timer.timeout.connect(self._apply_theme)
+        self._theme_timer.start()
+
         self.repository_store = RepositoryStore()
         self.git_service = GitService()
         self.github_cli_service = GitHubCLIService()
@@ -75,6 +92,10 @@ class HookProiectumWindow(QMainWindow):
         self.repositories: list[dict[str, Any]] = []
         self._repository_branch_cache: dict[str, dict[str, Any]] = {}
         self._repository_refresh_worker: BackgroundTask | None = None
+        self._branch_refresh_worker: BackgroundTask | None = None
+        self._branch_refresh_context: dict[str, str] | None = None
+        self._branch_switch_worker: BackgroundTask | None = None
+        self._branch_switch_context: dict[str, str] | None = None
         self._refresh_active_paths: set[str] | None = None
         self._queued_refresh_paths: set[str] = set()
         self._queued_refresh_all = False
@@ -98,6 +119,8 @@ class HookProiectumWindow(QMainWindow):
             and self.isActiveWindow()
             and hasattr(self, "repository_table")
             and self._repository_refresh_worker is None
+            and self._branch_refresh_worker is None
+            and self._branch_switch_worker is None
         ):
             self._sync_selected_repository_pull_request()
 
@@ -176,10 +199,6 @@ class HookProiectumWindow(QMainWindow):
             QTableWidget.EditTrigger.NoEditTriggers
         )
         self.repository_table.setAlternatingRowColors(True)
-        self.repository_table.setStyleSheet(
-            "QTableWidget::item:selected { "
-            "background-color: #B3E5FC; color: #102A43; }"
-        )
         self.repository_table.setShowGrid(True)
         self.repository_table.setSortingEnabled(False)
         self.repository_table.setContextMenuPolicy(
@@ -242,6 +261,20 @@ class HookProiectumWindow(QMainWindow):
 
         toolbar.addSeparator()
 
+        toolbar.addWidget(QLabel("Tema:", toolbar))
+        self.theme_selector = QComboBox(toolbar)
+        self.theme_selector.setToolTip(
+            "Tema propio de HookProiectum. Automático cambia entre claro y oscuro según la hora local."
+        )
+        self.theme_selector.addItem("Automático", "automatic")
+        self.theme_selector.addItem("Claro", "light")
+        self.theme_selector.addItem("Oscuro", "dark")
+        theme_index = self.theme_selector.findData(self.theme_mode)
+        self.theme_selector.setCurrentIndex(max(0, theme_index))
+        self.theme_selector.currentIndexChanged.connect(self._on_theme_changed)
+        toolbar.addWidget(self.theme_selector)
+        toolbar.addSeparator()
+
         self.github_status_action = QAction("GitHub CLI Status", self)
         self.github_status_action.setToolTip(
             "Consultar instalación, versión y cuenta autenticada de GitHub CLI."
@@ -257,6 +290,144 @@ class HookProiectumWindow(QMainWindow):
         )
         self.pylance_action.triggered.connect(self.toggle_pylance)
         toolbar.addAction(self.pylance_action)
+
+    def _on_theme_changed(self, index: int) -> None:
+        """Persiste el modo elegido y aplica el tema de la aplicación."""
+        mode = self.theme_selector.itemData(index)
+        if mode not in {"automatic", "light", "dark"}:
+            return
+
+        previous_mode = self.theme_mode
+        try:
+            self.theme_store.save(str(mode))
+        except (OSError, ValueError) as error:
+            QMessageBox.warning(
+                self,
+                "Tema visual",
+                f"No se pudo guardar la preferencia del tema.\n\n{error}",
+            )
+            self.theme_selector.blockSignals(True)
+            self.theme_selector.setCurrentIndex(
+                max(0, self.theme_selector.findData(previous_mode))
+            )
+            self.theme_selector.blockSignals(False)
+            return
+
+        self.theme_mode = str(mode)
+        self._apply_theme(force=True)
+
+    def _apply_theme(self, force: bool = False) -> None:
+        """Aplica paletas propias; Automático usa la hora local, no Windows."""
+        application = QApplication.instance()
+        if application is None:
+            return
+
+        if self.theme_mode == "automatic":
+            hour = QTime.currentTime().hour()
+            effective_theme = "light" if 7 <= hour < 19 else "dark"
+        else:
+            effective_theme = self.theme_mode
+
+        if not force and effective_theme == self._effective_theme:
+            return
+
+        if effective_theme == "light":
+            window = "#F3F5F8"
+            surface = "#FFFFFF"
+            alternate = "#EEF2F6"
+            text = "#202938"
+            button = "#E7ECF2"
+            border = "#CBD5E1"
+            tooltip = "#FFFDF7"
+            accent = "#2563EB"
+            hover = "#DBEAFE"
+        else:
+            window = "#1E242D"
+            surface = "#151A22"
+            alternate = "#202833"
+            text = "#E6EAF0"
+            button = "#2A3340"
+            border = "#3A4655"
+            tooltip = "#2A3340"
+            accent = "#3978D8"
+            hover = "#334155"
+
+        palette = QPalette()
+        palette_colors = {
+            QPalette.ColorRole.Window: window,
+            QPalette.ColorRole.WindowText: text,
+            QPalette.ColorRole.Base: surface,
+            QPalette.ColorRole.AlternateBase: alternate,
+            QPalette.ColorRole.ToolTipBase: tooltip,
+            QPalette.ColorRole.ToolTipText: text,
+            QPalette.ColorRole.Text: text,
+            QPalette.ColorRole.Button: button,
+            QPalette.ColorRole.ButtonText: text,
+            QPalette.ColorRole.BrightText: "#FFFFFF",
+            QPalette.ColorRole.Highlight: accent,
+            QPalette.ColorRole.HighlightedText: "#FFFFFF",
+            QPalette.ColorRole.Link: accent,
+            QPalette.ColorRole.Mid: border,
+            QPalette.ColorRole.Dark: border,
+            QPalette.ColorRole.Shadow: "#000000",
+        }
+        for role, color in palette_colors.items():
+            palette.setColor(role, QColor(color))
+        application.setPalette(palette)
+        application.setStyleSheet(
+            f"""
+            QToolTip {{
+                color: {text};
+                background-color: {tooltip};
+                border: 1px solid {border};
+                padding: 4px;
+            }}
+            QHeaderView::section {{
+                color: {text};
+                background-color: {button};
+                border: 1px solid {border};
+                padding: 6px;
+            }}
+            QTableWidget::item:selected,
+            QTreeWidget::item:selected {{
+                color: #FFFFFF;
+                background-color: {accent};
+            }}
+            QMenu {{
+                color: {text};
+                background-color: {surface};
+                border: 1px solid {border};
+            }}
+            QMenu::item:selected {{
+                color: #FFFFFF;
+                background-color: {accent};
+            }}
+            QLineEdit, QTextEdit, QPlainTextEdit, QComboBox,
+            QSpinBox, QDoubleSpinBox {{
+                color: {text};
+                background-color: {surface};
+                border: 1px solid {border};
+                border-radius: 4px;
+                padding: 4px;
+                selection-background-color: {accent};
+                selection-color: #FFFFFF;
+            }}
+            QPushButton {{
+                color: {text};
+                background-color: {button};
+                border: 1px solid {border};
+                border-radius: 4px;
+                padding: 5px 10px;
+            }}
+            QPushButton:hover {{
+                background-color: {hover};
+            }}
+            QPushButton:disabled {{
+                color: {border};
+            }}
+            """
+        )
+        self._effective_theme = effective_theme
 
     def restart_service_with_confirmation(self) -> None:
         """Pide confirmación antes de reiniciar el proceso residente."""
@@ -291,6 +462,34 @@ class HookProiectumWindow(QMainWindow):
         self.addToolBar(Qt.ToolBarArea.BottomToolBarArea, toolbar)
 
         action_definitions = [
+            (
+                "refresh_branch",
+                "Refrescar rama",
+                "Actualizar la rama activa del repositorio desde su upstream mediante fast-forward, sin sobrescribir commits locales.",
+                False,
+                self.refresh_selected_branch,
+            ),
+            (
+                "switch_branch",
+                "Cambiar de rama",
+                "Cambiar el checkout del repositorio a otra rama local. Requiere que no haya cambios locales sin confirmar.",
+                False,
+                self.switch_selected_branch,
+            ),
+            (
+                "view_changes_to_pull",
+                "Ver cambios por bajar",
+                "Abrir CMD y mostrar los commits y el diff pendientes por bajar en la rama activa.",
+                False,
+                self.view_branch_changes_to_pull,
+            ),
+            (
+                "view_changes_to_push",
+                "Ver cambios por subir",
+                "Abrir CMD y mostrar los commits y el diff pendientes por subir en la rama activa.",
+                False,
+                self.view_branch_changes_to_push,
+            ),
             (
                 "commit_push",
                 "Commit y Push",
@@ -537,6 +736,9 @@ class HookProiectumWindow(QMainWindow):
         repository_paths: set[str] | None = None,
     ) -> None:
         """Actualiza ramas y PR en un worker; la interfaz permanece receptiva."""
+        if self._branch_switch_worker is not None:
+            return
+
         requested_paths = (
             {os.path.normcase(os.path.normpath(path)) for path in repository_paths}
             if repository_paths is not None
@@ -919,6 +1121,9 @@ class HookProiectumWindow(QMainWindow):
 
     def _sync_selected_repository_pull_request(self) -> None:
         """Solicita en segundo plano la detección del PR del repositorio seleccionado."""
+        if self._branch_switch_worker is not None:
+            return
+
         repository = self._selected_repository()
         if repository is None:
             return
@@ -951,9 +1156,28 @@ class HookProiectumWindow(QMainWindow):
                 enabled = enabled and pull_request_selected
             action.setEnabled(enabled)
 
+        branch_operations_busy = (
+            self._repository_refresh_worker is not None
+            or self._branch_refresh_worker is not None
+            or self._branch_switch_worker is not None
+        )
+        for key in (
+            "refresh_branch",
+            "switch_branch",
+            "view_changes_to_pull",
+            "view_changes_to_push",
+        ):
+            action = self.repository_actions.get(key)
+            if action is not None:
+                action.setEnabled(repository_selected and not branch_operations_busy)
+
         pull_request_action = self.repository_actions.get("get_refresh_pr")
         if pull_request_action is not None:
-            if self._repository_refresh_worker is not None:
+            if (
+                self._repository_refresh_worker is not None
+                or self._branch_refresh_worker is not None
+                or self._branch_switch_worker is not None
+            ):
                 pull_request_action.setEnabled(False)
             elif pull_request_selected:
                 pull_request_action.setText("Refrescar Pull Request")
@@ -1006,6 +1230,315 @@ class HookProiectumWindow(QMainWindow):
             )
             return None
         return str(path.resolve())
+
+    def switch_selected_branch(self) -> None:
+        """Actualiza referencias remotas y permite cambiar a una rama local o remota."""
+        repository_path = self._selected_repository_path()
+        if repository_path is None:
+            return
+
+        if (
+            self._repository_refresh_worker is not None
+            or self._branch_refresh_worker is not None
+            or self._branch_switch_worker is not None
+        ):
+            QMessageBox.information(
+                self,
+                "Cambiar de rama",
+                "Hay otra operación de Git en curso. Inténtalo cuando termine.",
+            )
+            return
+
+        self._branch_switch_context = {"repository_path": repository_path}
+        worker = BackgroundTask(
+            lambda: self.git_service.available_branches(repository_path)
+        )
+        worker.signals.finished.connect(self._on_branch_switch_branches_ready)
+        worker.signals.failed.connect(self._on_branch_switch_branches_failed)
+        self._branch_switch_worker = worker
+        self._update_selection_actions()
+        QThreadPool.globalInstance().start(worker)
+
+    def _finish_branch_switch(self) -> None:
+        """Libera el bloqueo de la consulta/cambio de rama."""
+        self._branch_switch_context = None
+        self._branch_switch_worker = None
+        self._update_selection_actions()
+
+    @pyqtSlot(object)
+    def _on_branch_switch_branches_ready(self, result: dict[str, Any]) -> None:
+        """Muestra ramas locales y remotas después de actualizar los remotos."""
+        context = self._branch_switch_context
+        if context is None:
+            self._finish_branch_switch()
+            return
+
+        repository_path = context["repository_path"]
+        branches = result.get("branches", [])
+        if not branches:
+            self._finish_branch_switch()
+            QMessageBox.information(
+                self,
+                "Cambiar de rama",
+                "No se encontraron ramas locales ni remotas. Comprueba que el "
+                "repositorio tenga un remoto configurado en GitHub.",
+            )
+            return
+
+        options = [str(item["label"]) for item in branches]
+        current_branch = str(result.get("current_branch") or "")
+        current_index = next(
+            (
+                index
+                for index, item in enumerate(branches)
+                if item.get("remote") is None
+                and item.get("branch") == current_branch
+            ),
+            0,
+        )
+        selected_label, accepted = QInputDialog.getItem(
+            self,
+            "Cambiar de rama",
+            "Selecciona una rama local o remota:",
+            options,
+            current_index,
+            False,
+        )
+        if not accepted or not selected_label:
+            self._finish_branch_switch()
+            return
+
+        selected = next(
+            (item for item in branches if item.get("label") == selected_label),
+            None,
+        )
+        if selected is None:
+            self._finish_branch_switch()
+            return
+
+        branch_name = str(selected["branch"])
+        remote_name_value = selected.get("remote")
+        remote_name = str(remote_name_value) if remote_name_value else None
+
+        if current_branch == branch_name and remote_name is None:
+            self._finish_branch_switch()
+            QMessageBox.information(
+                self,
+                "Cambiar de rama",
+                f"La rama '{branch_name}' ya está activa.",
+            )
+            return
+
+        try:
+            if self.git_service.has_uncommitted_changes(repository_path):
+                self._finish_branch_switch()
+                QMessageBox.warning(
+                    self,
+                    "Cambios locales pendientes",
+                    "No se puede cambiar de rama mientras existan cambios locales "
+                    "sin confirmar, incluidos archivos nuevos. Confirma los cambios "
+                    "o guárdalos antes de continuar.",
+                )
+                return
+
+            checkout_result = self.git_service.switch_to_remote_branch(
+                repository_path,
+                branch_name,
+                remote_name=remote_name,
+            )
+            if not checkout_result.ok:
+                target = (
+                    f"{remote_name}/{branch_name}"
+                    if remote_name
+                    else branch_name
+                )
+                active_branch = self.git_service.current_branch(repository_path)
+                if remote_name and active_branch == branch_name:
+                    prefix = (
+                        f"Se activó la rama local '{branch_name}' y se configuró "
+                        f"'{target}' como upstream, pero no se pudo completar la "
+                        "sincronización mediante fast-forward. No se descartaron "
+                        "commits locales; se actualizará el estado Push/Pull."
+                    )
+                else:
+                    prefix = f"No se pudo cambiar a la rama '{target}'."
+                raise RuntimeError(
+                    self.git_service._error_text(prefix, checkout_result)
+                )
+        except (OSError, RuntimeError, ValueError, FileNotFoundError) as error:
+            self._finish_branch_switch()
+            path_key = os.path.normcase(os.path.normpath(repository_path))
+            self._repository_branch_cache.pop(path_key, None)
+            self.refresh_table(select_path=repository_path)
+            self.refresh_repositories(
+                show_summary=False,
+                repository_paths={path_key},
+            )
+            self._show_operation_error("Cambiar de rama", error)
+            return
+
+        self._finish_branch_switch()
+        path_key = os.path.normcase(os.path.normpath(repository_path))
+        self._repository_branch_cache.pop(path_key, None)
+        self.refresh_table(select_path=repository_path)
+        QMessageBox.information(
+            self,
+            "Cambiar de rama",
+            f"El repositorio ahora está en la rama '{branch_name}'. "
+            "La sincronización y el estado Push/Pull se están actualizando.",
+        )
+        self.refresh_repositories(
+            show_summary=False,
+            repository_paths={path_key},
+        )
+
+    @pyqtSlot(str)
+    def _on_branch_switch_branches_failed(self, error_text: str) -> None:
+        """Muestra errores de fetch o de consulta de ramas remotas."""
+        context = self._branch_switch_context
+        self._finish_branch_switch()
+        if context is None:
+            return
+
+        QMessageBox.warning(
+            self,
+            "Cambiar de rama",
+            "No se pudieron actualizar ni consultar las ramas remotas. "
+            "No se cambió el checkout del repositorio.\n\n"
+            f"{error_text}",
+        )
+
+    def refresh_selected_branch(self) -> None:
+        """Actualiza la rama activa del repositorio sin solicitar otra rama."""
+        repository_path = self._selected_repository_path()
+        if repository_path is None:
+            return
+
+        if (
+            self._repository_refresh_worker is not None
+            or self._branch_refresh_worker is not None
+        ):
+            QMessageBox.information(
+                self,
+                "Refrescar rama",
+                "Hay otra operación de Git en curso. Inténtalo cuando termine.",
+            )
+            return
+
+        try:
+            branch_name = self.git_service.current_branch(repository_path)
+        except (OSError, RuntimeError, ValueError, FileNotFoundError) as error:
+            self._show_operation_error("Refrescar rama", error)
+            return
+
+        if not branch_name or branch_name.startswith("(detached:"):
+            QMessageBox.warning(
+                self,
+                "Refrescar rama",
+                "El repositorio no tiene una rama activa porque HEAD está en "
+                "estado detached. Cambia primero a una rama local.",
+            )
+            return
+
+        self._branch_refresh_context = {
+            "repository_path": repository_path,
+            "branch_name": branch_name,
+        }
+        worker = BackgroundTask(
+            lambda: self.git_service.refresh_branch(repository_path, branch_name)
+        )
+        worker.signals.finished.connect(self._on_branch_refresh_finished)
+        worker.signals.failed.connect(self._on_branch_refresh_failed)
+        self._branch_refresh_worker = worker
+        self._update_selection_actions()
+        QThreadPool.globalInstance().start(worker)
+
+    @pyqtSlot(object)
+    def _on_branch_refresh_finished(self, result: dict[str, Any]) -> None:
+        """Procesa el resultado del refresco en el hilo de la interfaz."""
+        context = self._branch_refresh_context
+        self._branch_refresh_context = None
+        self._branch_refresh_worker = None
+        self._update_selection_actions()
+        if context is None:
+            return
+
+        branch_name = context["branch_name"]
+        if result.get("state") == "no_upstream":
+            QMessageBox.warning(
+                self,
+                "Refrescar rama",
+                str(
+                    result.get("message")
+                    or f"La rama '{branch_name}' no tiene upstream configurado."
+                ),
+            )
+        else:
+            QMessageBox.information(
+                self,
+                "Refrescar rama",
+                str(
+                    result.get("message")
+                    or f"Se completó la consulta de la rama '{branch_name}'."
+                ),
+            )
+
+        repository_path = context["repository_path"]
+        path_key = os.path.normcase(os.path.normpath(repository_path))
+        self.refresh_repositories(
+            show_summary=False,
+            repository_paths={path_key},
+        )
+
+    @pyqtSlot(str)
+    def _on_branch_refresh_failed(self, error_text: str) -> None:
+        """Muestra los errores del refresco sin cerrar la aplicación."""
+        context = self._branch_refresh_context
+        self._branch_refresh_context = None
+        self._branch_refresh_worker = None
+        self._update_selection_actions()
+        if context is None:
+            return
+
+        QMessageBox.warning(
+            self,
+            "Refrescar rama",
+            "No se pudo actualizar la rama. No se realizó un reset ni se "
+            "sobrescribieron commits locales.\n\n"
+            f"{error_text}",
+        )
+        repository_path = context["repository_path"]
+        path_key = os.path.normcase(os.path.normpath(repository_path))
+        self.refresh_repositories(
+            show_summary=False,
+            repository_paths={path_key},
+        )
+
+    def view_branch_changes_to_pull(self) -> None:
+        """Abre CMD con los commits y cambios pendientes por bajar de la rama activa."""
+        self._open_current_branch_sync_changes("incoming")
+
+    def view_branch_changes_to_push(self) -> None:
+        """Abre CMD con los commits y cambios pendientes por subir de la rama activa."""
+        self._open_current_branch_sync_changes("outgoing")
+
+    def _open_current_branch_sync_changes(self, direction: str) -> None:
+        repository_path = self._selected_repository_path()
+        if repository_path is None:
+            return
+
+        title = (
+            "Cambios por bajar"
+            if direction == "incoming"
+            else "Cambios por subir"
+        )
+        try:
+            self.git_service.open_branch_sync_terminal(
+                repository_path,
+                direction,
+            )
+        except (OSError, RuntimeError, ValueError, FileNotFoundError) as error:
+            self._show_operation_error(title, error)
 
     # ------------------------------------------------------------------
     # Issues y herramientas de repositorio
@@ -1511,50 +2044,25 @@ class HookProiectumWindow(QMainWindow):
     # Artefactos y Releases
     # ------------------------------------------------------------------
 
-    def _artifact_source_revision(
-        self,
-        repository: dict[str, Any],
-        repository_path: str,
-    ) -> tuple[str, str]:
-        """Obtiene rama y SHA exactos del PR asociado o del HEAD local."""
-        pr_data = repository.get("pull_request")
-        if isinstance(pr_data, dict) and pr_data.get("number"):
-            pr_state = str(pr_data.get("state") or "OPEN").upper()
-            if pr_state in {"OPEN", "MERGED", "MERGE_PENDING"}:
-                pull_request = self.pull_request_service.get(
-                    repository_path,
-                    int(pr_data["number"]),
-                )
-                if not pull_request.head_branch or not pull_request.head_sha:
-                    raise ValueError(
-                        "GitHub no devolvió la rama y el SHA de la revisión del PR asociado."
-                    )
-                repository["pull_request"] = pull_request.to_dict()
-                return pull_request.head_branch, pull_request.head_sha
-
+    def _artifact_source_branch(self, repository_path: str) -> str:
+        """Obtiene la rama local activa para consultar sus ejecuciones recientes."""
         branch = self.git_service.current_branch(repository_path)
-        commit_sha = self.git_service.head_commit_sha(repository_path)
         if not branch or branch.startswith("(detached:"):
             raise ValueError(
-                "No se pudo determinar una rama local. Selecciona un repositorio "
-                "con una rama activa o asocia un Pull Request."
+                "No se pudo determinar la rama activa. Selecciona un repositorio "
+                "que tenga una rama local abierta."
             )
-        if not commit_sha:
-            raise ValueError("No se pudo obtener el SHA del commit actual.")
-        return branch, commit_sha
+        return branch
 
     def download_artifacts(self) -> None:
-        """Consulta ejecuciones del commit exacto y guarda los artefactos elegidos."""
+        """Consulta los workflows recientes de la rama activa y descarga el artefacto elegido."""
         repository = self._selected_repository()
         repository_path = self._selected_repository_path()
         if repository is None or repository_path is None:
             return
 
         try:
-            branch, commit_sha = self._artifact_source_revision(
-                repository,
-                repository_path,
-            )
+            branch = self._artifact_source_branch(repository_path)
         except (OSError, RuntimeError, ValueError, FileNotFoundError) as error:
             self._show_operation_error("Localizar artefactos", error)
             return
@@ -1563,7 +2071,6 @@ class HookProiectumWindow(QMainWindow):
             self.artifact_service,
             repository_path,
             branch=branch,
-            commit_sha=commit_sha,
             parent=self,
         )
         dialog.exec()

@@ -147,16 +147,12 @@ class ArtifactService:
         repository_path: str | os.PathLike[str],
         *,
         branch: str,
-        commit_sha: str,
         limit: int = 100,
     ) -> list[WorkflowRunInfo]:
-        """Devuelve ejecuciones de la rama y commit exactos, nunca por proximidad."""
+        """Devuelve las ejecuciones más recientes de todos los commits de la rama."""
         branch = branch.strip()
-        commit_sha = commit_sha.strip()
         if not branch:
             raise ValueError("No se pudo determinar la rama para localizar ejecuciones.")
-        if not re.fullmatch(r"[0-9a-fA-F]{7,64}", commit_sha):
-            raise ValueError("No se dispone de un SHA de commit válido para localizar artefactos.")
 
         result = self._gh(
             repository_path,
@@ -165,8 +161,6 @@ class ArtifactService:
                 "list",
                 "--branch",
                 branch,
-                "--commit",
-                commit_sha,
                 "--limit",
                 str(max(1, min(limit, 100))),
                 "--json",
@@ -175,21 +169,24 @@ class ArtifactService:
             timeout=120,
         )
         output = self._require_success(
-            f"No se pudieron consultar las ejecuciones de '{branch}' para {commit_sha[:7]}.",
+            f"No se pudieron consultar las ejecuciones recientes de '{branch}'.",
             result,
         )
         payload = self._parse_json(output or "[]", "Consulta de ejecuciones")
         if not isinstance(payload, list):
             raise ValueError("La respuesta de ejecuciones no contiene una lista.")
 
-        expected_sha = commit_sha.casefold()
-        return [
-            run
+        runs = [
+            self._run_from_payload(item)
             for item in payload
             if isinstance(item, dict)
-            for run in [self._run_from_payload(item)]
-            if run.branch == branch and run.commit_sha.casefold() == expected_sha
         ]
+        branch_runs = [run for run in runs if run.branch == branch]
+        return sorted(
+            branch_runs,
+            key=lambda run: (run.created_at, run.run_id),
+            reverse=True,
+        )
 
     def list_artifacts(
         self,
@@ -236,16 +233,6 @@ class ArtifactService:
     ) -> Path:
         if artifact.expired:
             raise ValueError(f"El artefacto '{artifact.name}' ya expiró en GitHub.")
-        if not run.is_completed:
-            raise ValueError(
-                "La ejecución todavía no ha terminado. Actualiza la lista después de completarse."
-            )
-        if not run.is_successful:
-            raise ValueError(
-                f"La ejecución #{run.run_id} terminó con estado '{run.conclusion}', "
-                "por lo que no se descargará su artefacto."
-            )
-
         root = Path(destination_root).expanduser().resolve()
         root.mkdir(parents=True, exist_ok=True)
         base_name = self._safe_directory_name(artifact.name)
