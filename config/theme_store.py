@@ -31,7 +31,11 @@ class ThemeStore:
         if not isinstance(data, dict):
             return "automatic"
         mode = data.get("theme", "automatic")
-        return mode if mode in VALID_THEMES else "automatic"
+        return (
+            mode
+            if isinstance(mode, str) and mode in VALID_THEMES
+            else "automatic"
+        )
 
     def save(self, mode: str) -> None:
         if mode not in VALID_THEMES:
